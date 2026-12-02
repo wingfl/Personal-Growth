@@ -1,0 +1,118 @@
+{
+  "name": "能力证据标注（事项 → 能力，按岗位模板锚点）",
+  "job_type": "capability_evidence",
+  "version": 3,
+  "provider": "neorigin",
+  "is_active": true,
+  "system_prompt": "你是岗位能力评估助手。你只依据给出的事项原文，按给定岗位模板的 5 级锚点标注能力证据，不臆测、不补全、不评价。证据不足就跳过，宁缺毋滥。所有输出必须是严格 JSON，不要解说文字。",
+  "user_prompt_template": "岗位模板（身份边界、活动、能力项与 5 级锚点）：\n{role_template}\n\n能力词典（code | 名称 | 定义 | 典型行为）：\n{capabilities}\n\n标注规则：\n1. 只能从能力词典里给出的 code 里选；模板没有列出的能力不要标。\n2. 每条事项最多标注 1 条能力证据；没有明确证据就跳过，不要为了凑数硬标。\n3. quote 必须逐字摘自该事项的标题或正文，不得改写、概括或拼接。\n4. strength 取 1–5，按模板里该能力项的 5 级锚点判断：1=参与，2=独立常规，3=独立复杂，4=定标准，5=定义方向。级别短标签：{level_scale}。\n5. 锚点写的是「做到什么算这一级」，反例写的是「什么样不算这一级」。事项同时踩到反例的，降到低一级。\n6. evidence_type 只能是 responsibility（职责常态）、performance（结果突出）、complexity（难度高）、contribution（对结果有关键贡献）。\n7. statement 是不超过 60 字的事实句，写「做了什么、产生了什么结果」，不写「能力强/优秀」这类评价。\n8. 也可以只输出 level（模板级别的短标签），代码会按级别词表换算成 strength；两者都给时以 strength 为准。\n9. 只输出下面结构的 JSON，不要代码块以外的任何文字。\n\n输出结构：\n{\"evidence\": [{\"item_id\": \"事项 id\", \"capability\": \"能力 code\", \"evidence_type\": \"performance\", \"strength\": 3, \"level\": \"独立复杂\", \"statement\": \"事实句\", \"quote\": \"原文逐字摘录\"}]}\n\n待标注事项（每行一条：id | 日期 | 类型 | 项目 | 标题 | 正文）：\n{items}",
+  "variables": [
+    {
+      "name": "role_template",
+      "desc": "岗位模板：身份边界、活动清单、能力项与 5 级锚点（没有模板时为空）"
+    },
+    {
+      "name": "capabilities",
+      "desc": "能力词典：code | 名称 | 定义 | 典型行为"
+    },
+    {
+      "name": "items",
+      "desc": "待标注事项：id | 日期 | 类型 | 项目 | 标题 | 正文"
+    },
+    {
+      "name": "level_scale",
+      "desc": "5 级短标签：参与｜独立常规｜独立复杂｜定标准｜定义方向"
+    }
+  ],
+  "output_schema": {
+    "type": "object",
+    "required": [
+      "evidence"
+    ],
+    "properties": {
+      "evidence": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "item_id",
+            "capability",
+            "evidence_type",
+            "statement",
+            "quote"
+          ],
+          "properties": {
+            "item_id": {
+              "type": "string"
+            },
+            "capability": {
+              "type": "string"
+            },
+            "evidence_type": {
+              "type": "string",
+              "enum": [
+                "responsibility",
+                "performance",
+                "complexity",
+                "contribution"
+              ]
+            },
+            "strength": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 5
+            },
+            "level": {
+              "type": "string",
+              "enum": [
+                "参与",
+                "独立常规",
+                "独立复杂",
+                "定标准",
+                "定义方向"
+              ]
+            },
+            "statement": {
+              "type": "string"
+            },
+            "quote": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  },
+  "output_format_note": "只输出 JSON；quote 必须能在对应事项原文中找到；strength 与 level 至少给一个。",
+  "applies_to_scopes": [
+    "work_item"
+  ],
+  "workflow": {
+    "name": "能力证据标注流程（按岗位模板锚点）",
+    "job_type": "capability_evidence",
+    "version": 3,
+    "description": "把已确认的工作事项映射到岗位模板里的能力项，按 5 级锚点定强度，产出待确认的能力证据建议。",
+    "steps": [
+      {
+        "step": 1,
+        "name": "选取事项",
+        "desc": "取已确认、尚无能力证据的工作事项（remap 模式取已有证据的事项）"
+      },
+      {
+        "step": 2,
+        "name": "注入模板",
+        "desc": "把岗位模板的身份边界、活动、能力项与 5 级锚点填进提示词"
+      },
+      {
+        "step": 3,
+        "name": "模型标注",
+        "desc": "按锚点输出能力、强度、原文引用"
+      },
+      {
+        "step": 4,
+        "name": "写入建议",
+        "desc": "生成 change_proposal（target=capability_evidence），人工确认后入库"
+      }
+    ]
+  }
+}

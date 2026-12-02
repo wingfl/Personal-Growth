@@ -12,6 +12,10 @@ data/logs/
 # 本机凭据（万一有人把配置放进来）
 config/feishu.json
 config/*.local.json
+# 密钥仓：正常在 %APPDATA%/Growth，落到仓库里也不能提交
+secret.bin
+**/secret.bin
+data/config.json
 
 # Python
 __pycache__/
@@ -44,3 +48,5 @@ collector/node_modules/
 
 # BOSS 登录态（含 cookie，不要入库）
 data/browser-profile*/
+data/liepin-token.txt
+data/llm.json

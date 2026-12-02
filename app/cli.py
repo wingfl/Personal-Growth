@@ -15,13 +15,14 @@ import argparse
 import json
 import os
 import sys
+import time
 import urllib.parse
 
 from .archive import Archive, ArchiveError
 from .projects import ProjectCurator, make_curator
 from .market import ingest_cli as market_ingest_cli, summary as market_summary
 from .market import benchmark_add as market_benchmark_add, benchmarks as market_benchmarks
-from . import portable
+from . import analysis, config as config_module, portable, secrets as secrets_module
 from .capability import (CapabilityMapper, capability_evidence, capability_rows,
                          infer_chain, seed_capabilities)
 from .backup import BackupError, create_backup, verify_backup_file
@@ -328,9 +329,15 @@ def _project(args):
                     rows = [r for r in rows if not (r.get("intro") or "").strip()]
             else:
                 rows = [arc._require("project", args.id or args.keep)]
+            # 批量：多个项目时每 5 个共用一次 system 提示词，省重复的 token
+            if getattr(args, "all", False) and len(rows) > 1 and curator.llm is not None:
+                texts = curator.generate_many(rows, model=getattr(args, "model", None))
+            else:
+                texts = {r["id"]: curator.generate(r, model=getattr(args, "model", None))
+                         for r in rows}
             done = 0
             for row in rows:
-                text = curator.generate(row, model=getattr(args, "model", None))
+                text = texts.get(row["id"])
                 if not text:
                     print("· %s：没有事项，跳过" % row["name"])
                     continue
@@ -732,7 +739,7 @@ def _capability(args):
                 print("没有需要补的能力证据")
         elif args.action == "map":
             client = LLMClient(resolve_config(model=args.model))
-            mapper = CapabilityMapper(store, client)
+            mapper = CapabilityMapper(store, client, template_name=args.template)
             result = mapper.run(limit=args.limit, batch_size=args.batch,
                                 dry_run=args.dry_run, max_tokens=args.max_tokens)
             if result.get("dry_run"):
@@ -741,6 +748,31 @@ def _capability(args):
             print("✓ 标注 %d 条事项，生成 %d 条证据建议，跳过 %d 条不合格输出"
                   % (result["items"], result["proposals"], result["skipped"]))
             print("  作业 %s｜下一步：python -m app.cli ai proposals，确认后写入正式证据"
+                  % result["job_id"])
+        elif args.action == "remap":
+            mapper = CapabilityMapper(
+                store, None if args.dry_run else LLMClient(resolve_config(model=args.model)),
+                template_name=args.template)
+            if args.dry_run:
+                preview = mapper.remap_preview(limit=args.limit)
+                print("模板：%s" % (preview["template"] or "（没有岗位模板，退回内建词表）"))
+                if preview["codes"]:
+                    print("  模板声明能力：%s" % "、".join(preview["codes"]))
+                else:
+                    print("  只标内建能力框架里的 10 项")
+                print("将影响 %d 条证据（来自 %d 条已标注事项）"
+                      % (preview["evidence"], preview["items"]))
+                print("  正式跑：python -m app.cli capability remap%s"
+                      % (" --template %s" % args.template if args.template else ""))
+                return
+            result = mapper.run(limit=args.limit, batch_size=args.batch,
+                                max_tokens=args.max_tokens, remap=True)
+            if not result.get("items"):
+                print("没有可重标的事项（先跑 capability map 并确认证据）")
+                return
+            print("✓ 重标 %d 条事项，生成 %d 条证据建议，跳过 %d 条不合格输出"
+                  % (result["items"], result["proposals"], result["skipped"]))
+            print("  作业 %s｜下一步：python -m app.cli ai proposals 逐条确认"
                   % result["job_id"])
         store.commit()
     finally:
@@ -758,6 +790,55 @@ def _portable(args):
     if manifest.get("counts"):
         print("  记录数：%s" % "、".join("%s %s" % (k, v) for k, v in manifest["counts"].items()))
     print("  下一步：python -m app.web --port 8765")
+
+
+def _analyze(args):
+    store = Store(args.db)
+    try:
+        payload = analysis.run(store, persist=args.save)
+    finally:
+        store.close()
+    if args.json:
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return
+    profile = payload["scope"]["profile"]
+    role = payload["scope"]["role"]
+    position = payload["position"]
+    print("%s｜%s｜%s" % (profile.get("name"), profile.get("title") or "—", profile.get("city") or "—"))
+    if role:
+        print("目标岗位：%s（%s）" % (role["name"], role.get("level") or "未填职级"))
+    print()
+    print("我在哪：%s" % position["verdict"])
+    if position.get("match") is not None:
+        print("  匹配度 %s%%｜薪资 ¥%s（P%s）｜样本 %s 条"
+              % (position["match"], f"{position['salary']:,}" if position.get("salary") else "—",
+                 position.get("percentile"), position.get("samples")))
+    print()
+    print("差在哪：")
+    for item in payload["gaps"]:
+        print("  %-8s 要求 %5.1f%%（%s 条）｜我的证据 %s 条"
+              % (item["name"], item["high_share"], item["high_count"], item["evidence"]))
+    print()
+    print("凭什么：")
+    for item in payload["strengths"]:
+        print("  %-8s %s 条证据（原文 %s）｜平均强度 %s｜最近 %s"
+              % (item["name"], item["count"], item["fact_count"],
+                 item["avg_strength"] or "—", item["last_at"] or "—"))
+    print()
+    print("怎么变的：")
+    for segment in payload["timeline"]["tenure"]:
+        print("  %s → %s  %s · %s（%s 个月）"
+              % ((segment["start"] or "")[:7], (segment["end"] or "")[:7] or "至今",
+                 segment["company"], segment["title"], segment["months"]))
+    print()
+    print("下一步：")
+    for index, step in enumerate(payload["next_steps"], 1):
+        print("  %s. %s" % (index, step["title"]))
+        print("     依据：%s" % step["why"])
+        print("     动作：%s" % step["action"])
+    if payload.get("snapshot_id"):
+        print()
+        print("已写入成长快照：%s" % payload["snapshot_id"])
 
 
 def _market(args):
@@ -907,11 +988,13 @@ def _ai_check(args):
     cfg = resolve_config(model=args.model)
     print("网关：%s" % cfg.base_url)
     print("模型：%s（provider %s）" % (cfg.model, cfg.provider))
+    print("配置：%s" % config_module.config_path())
     print("密钥：%s（来源：%s）" % (cfg.masked_key() or "未找到", cfg.key_source or "-"))
     if not cfg.has_key:
         raise ExtractError(
-            "未找到可用的模型密钥。请设置 NEORIGIN_API_KEY，或在 %s 的 refs 段登记，"
-            "或设置 GROWTH_LLM_API_KEY。" % os.path.join(dsh_home(), ".credentials.yaml"))
+            "未找到可用的模型密钥。打开界面「设置 → 模型服务」填一个（存进系统钥匙串），"
+            "或设置 GROWTH_LLM_API_KEY，或在 %s 的 refs 段登记。"
+            % os.path.join(dsh_home(), ".credentials.yaml"))
     client = LLMClient(cfg)
     reply = client.health_check()
     usage = reply.usage_summary()
@@ -921,17 +1004,170 @@ def _ai_check(args):
              usage["reasoning_output"], usage["total"]))
 
 
+def _config(args):
+    """配置与密钥：UI、CLI、MCP 读的都是 config.json 这一份，密钥在系统钥匙串。"""
+    action = args.action
+    if action == "migrate":
+        result = config_module.migrate()
+        if not result["migrated"]:
+            print("没有需要迁移的旧配置（%s 不存在或已无明文密钥）"
+                  % config_module.legacy_path())
+            return
+        print("✓ 已迁移到 %s" % result["path"])
+        if result["moved_key"]:
+            print("  密钥已搬进系统钥匙串（%s）" % secrets_module.backend())
+        if result["removed_plaintext"]:
+            print("  旧文件里的明文 api_key 已抹掉")
+        return
+
+    if action == "show" or action is None:
+        current = config_module.load()
+        described = config_module.describe()
+        effective_config = config_module.effective()
+        print("配置文件：%s（%s）" % (described["path"],
+                                  "已保存" if described["saved"] else "未创建，用默认值"))
+        print("  版本 schema：%s" % current.get("schema"))
+        print("  provider：%s" % current.get("provider"))
+        print("  base_url：%s" % current.get("base_url"))
+        print("  model：%s" % current.get("model"))
+        print("  超时 / 输出上限：%s s / %s tokens"
+              % (current.get("timeout"), current.get("max_tokens")))
+        print("密钥：%s（来源：%s｜存储：%s）"
+              % (described["key"] or "未找到", described["key_source"] or "-",
+                 described["key_store"]))
+        if described["legacy_has_key"]:
+            print("注意：旧版 %s 里还有明文密钥，跑 `python -m app.cli config migrate` 搬走"
+                  % described["legacy_path"])
+        if effective_config.get("source") == "default":
+            print("（当前全是默认值，界面「设置 → 模型服务」保存后会写到上面这个路径）")
+        return
+
+    if action == "path":
+        print(config_module.config_path())
+        return
+
+    if action == "set":
+        patch = {}
+        for key, value in (("provider", args.provider), ("base_url", args.base_url),
+                           ("model", args.model), ("timeout", args.timeout),
+                           ("max_tokens", args.max_tokens)):
+            if value is not None:
+                patch[key] = value
+        if not patch and not args.api_key:
+            raise ValueError("没有要写的内容：至少给 --provider / --base-url / --model / --api-key")
+        if patch:
+            config_module.save(patch)
+        if args.api_key:
+            secrets_module.set(config_module.SECRET_LLM, args.api_key)
+        print("✓ 已保存到 %s" % config_module.config_path())
+        if args.api_key:
+            print("  密钥存进 %s（不落配置文件）" % secrets_module.backend())
+        described = config_module.describe()
+        print("  当前：%s｜%s｜密钥 %s"
+              % (described["model"], described["base_url"], described["key"] or "未找到"))
+        return
+
+    raise ValueError("未知动作：%s" % action)
+
+
+def _ai_usage(args):
+    """看用量账本：每次调用的 token、耗时、失败码，以及按功能的均值。"""
+    import json as _json
+
+    from . import llm as llm_module
+
+    path = llm_module.usage_log_path()
+    if not os.path.exists(path):
+        print("还没有用量记录：%s" % path)
+        print("跑一次 ai check / ai extract / capability map，就会开始记。")
+        return
+
+    cutoff = None
+    if getattr(args, "days", None):
+        cutoff = time.time() - args.days * 86400
+    entries = []
+    with open(path, encoding="utf-8") as fp:
+        for line in fp:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                item = _json.loads(line)
+            except _json.JSONDecodeError:
+                continue
+            if cutoff is not None:
+                try:
+                    stamp = time.mktime(time.strptime(item.get("at", ""), "%Y-%m-%dT%H:%M:%S%z"))
+                except (TypeError, ValueError):
+                    stamp = None
+                if stamp is not None and stamp < cutoff:
+                    continue
+            entries.append(item)
+    if not entries:
+        print("账本里没有符合条件记录。")
+        return
+
+    groups = {}
+    for item in entries:
+        key = item.get("feature") or "unspecified"
+        acc = groups.setdefault(key, {"calls": 0, "fails": 0, "prompt": 0, "completion": 0,
+                                      "reasoning": 0, "duration": 0, "codes": {}})
+        acc["calls"] += 1
+        if not item.get("ok"):
+            acc["fails"] += 1
+            code = item.get("code") or "unknown"
+            acc["codes"][code] = acc["codes"].get(code, 0) + 1
+        acc["prompt"] += item.get("prompt_tokens") or 0
+        acc["completion"] += item.get("completion_tokens") or 0
+        acc["reasoning"] += item.get("reasoning_tokens") or 0
+        acc["duration"] += item.get("duration_ms") or 0
+
+    print("用量账本：%s" % path)
+    print("共 %d 次调用%s" % (len(entries), "（最近 %d 天）" % args.days if getattr(args, "days", None) else ""))
+    print()
+    header = "%-16s %5s %5s %10s %10s %10s %8s" % ("功能", "次数", "失败", "平均输入", "平均输出", "平均推理", "平均耗时")
+    print(header)
+    print("-" * 72)
+    total_prompt = total_completion = 0
+    for key in sorted(groups, key=lambda k: -groups[k]["prompt"]):
+        acc = groups[key]
+        n = acc["calls"]
+        total_prompt += acc["prompt"]
+        total_completion += acc["completion"]
+        print("%-16s %5d %5d %10d %10d %10d %7dms" % (
+            key, n, acc["fails"], acc["prompt"] // max(n, 1),
+            acc["completion"] // max(n, 1), acc["reasoning"] // max(n, 1),
+            acc["duration"] // max(n, 1)))
+        if acc["codes"]:
+            print("   失败码：%s" % "、".join("%s×%d" % (c, v) for c, v in sorted(acc["codes"].items())))
+    print("-" * 72)
+    print("合计：输入 %d / 输出 %d tokens（推理 %d）" % (
+        total_prompt, total_completion,
+        sum(item.get("reasoning_tokens") or 0 for item in entries)))
+    if len(entries) > 1:
+        span = max(item.get("duration_ms") or 0 for item in entries)
+        print("单次最慢 %dms；最大单次输入 %d tokens" % (
+            span, max(item.get("prompt_tokens") or 0 for item in entries)))
+    if args.json:
+        print()
+        print(_json.dumps({"entries": len(entries), "groups": groups}, ensure_ascii=False, indent=2))
+
+
 def _ai_extract(args):
     store = Store(args.db)
     try:
         result = Extraction(store).run(
             args.document, model=args.model, max_fragments=args.max_fragments,
             temperature=args.temperature, max_tokens=args.max_tokens,
-            trigger_type=args.trigger, dry_run=args.dry_run)
+            trigger_type=args.trigger, dry_run=args.dry_run,
+            skip_existing=(args.skip_existing and not args.force))
         if result.get("dry_run"):
             print("== 提示词预览（未调用模型，未写入任何记录）==")
             for message in result["messages"]:
                 print("\n---- %s ----\n%s" % (message["role"], message["content"]))
+            return
+        if result.get("skipped"):
+            print("· 跳过：%s（%s）" % (result["reason"], result["document_id"]))
             return
         usage = result["usage"]
         print("✓ AI 作业完成：%s" % result["job_id"])
@@ -1555,13 +1791,14 @@ def build_parser():
     p.set_defaults(func=_profile)
 
     p = sub.add_parser("capability", help="能力词典与能力证据（第 5 步）")
-    p.add_argument("action", choices=["seed", "list", "profile", "evidence", "map", "infer"])
+    p.add_argument("action", choices=["seed", "list", "profile", "evidence", "map", "infer", "remap"])
     p.add_argument("code", nargs="?", help="evidence：能力 code 或名称")
     p.add_argument("--limit", type=int, help="map：最多标注多少条事项；evidence：最多列多少条")
-    p.add_argument("--batch", type=int, default=25, help="map：每次请求多少条事项（默认 25）")
-    p.add_argument("--dry-run", action="store_true", help="map：只打印提示词，不调用模型")
+    p.add_argument("--batch", type=int, default=40, help="map：每次请求多少条事项（默认 40）")
+    p.add_argument("--dry-run", action="store_true", help="map/remap：只看影响面，不调用模型")
     p.add_argument("--max-tokens", type=int, help="map：单次回复的 token 预算")
     p.add_argument("--model", help="map：覆盖模型名")
+    p.add_argument("--template", help="map/remap：用哪个岗位模板（默认读个人档案的目标岗位）")
     p.add_argument("--role", help="infer：覆盖岗位（默认读个人档案的当前职位）")
     p.set_defaults(func=_capability)
 
@@ -1588,6 +1825,11 @@ def build_parser():
     p.add_argument("--note", help="benchmark：备注")
     p.set_defaults(func=_market)
 
+    p = sub.add_parser("analyze", help="分析：场景 + 证据 + 市场，回答我在哪/差在哪/凭什么/怎么变/下一步")
+    p.add_argument("--json", action="store_true", help="输出完整 JSON（给界面用）")
+    p.add_argument("--save", action="store_true", help="把这次结果写进成长快照")
+    p.set_defaults(func=_analyze)
+
     p = sub.add_parser("portable", help="整库带走：导出/导入一个 zip（含数据与配置，无账号）")
     p.add_argument("action", choices=["export", "import"])
     p.add_argument("path", help="导出目标 zip 或导入源 zip")
@@ -1605,6 +1847,23 @@ def build_parser():
 
     p = sub.add_parser("overview", help="成长总览（数量、代表项目、近期事项、领域分布）")
     p.set_defaults(func=_overview)
+
+    p = sub.add_parser("config", help="配置与密钥：查看 / 保存 / 迁移到系统钥匙串")
+    cq = p.add_subparsers(dest="action", required=True)
+    c = cq.add_parser("show", help="查看当前生效的配置与密钥来源")
+    c.set_defaults(func=_config)
+    c = cq.add_parser("path", help="打印配置文件路径")
+    c.set_defaults(func=_config)
+    c = cq.add_parser("set", help="保存配置（密钥写进系统钥匙串）")
+    c.add_argument("--provider", help="服务商标识（如 siliconflow / neorigin / custom）")
+    c.add_argument("--base-url", dest="base_url", help="网关地址（OpenAI 兼容）")
+    c.add_argument("--model", help="模型名")
+    c.add_argument("--api-key", dest="api_key", help="密钥（只写进钥匙串，不写配置文件）")
+    c.add_argument("--timeout", type=int, help="单次调用超时（秒）")
+    c.add_argument("--max-tokens", dest="max_tokens", type=int, help="单次输出上限（token）")
+    c.set_defaults(func=_config)
+    c = cq.add_parser("migrate", help="把旧版 data/llm.json 搬进 config.json + 系统钥匙串")
+    c.set_defaults(func=_config)
 
     p = sub.add_parser("ai", help="AI 提取与建议审核（第 4 步，需要模型网关）")
     ai = p.add_subparsers(dest="action", required=True)
@@ -1625,10 +1884,19 @@ def build_parser():
     q.add_argument("--trigger", default="manual", help="触发方式（默认 manual）")
     q.add_argument("--dry-run", action="store_true", dest="dry_run",
                    help="只打印将要发送的提示词，不调用模型、不写库")
+    q.add_argument("--skip-existing", action="store_true", dest="skip_existing",
+                   help="这份资料已成功提取过就跳过，不重复调用模型")
+    q.add_argument("--force", action="store_true",
+                   help="配合 --skip-existing：即使提取过也重新提取")
     q.add_argument("--approve", action="store_true",
                    help="提取成功后立即批量确认本作业的建议")
     q.add_argument("--note", help="批量确认时写入的审核备注")
     q.set_defaults(func=_ai_extract)
+
+    q = ai.add_parser("usage", help="查看模型调用用量（每次调用的 token 与耗时）")
+    q.add_argument("--days", type=int, help="只看最近 N 天")
+    q.add_argument("--json", action="store_true", help="额外输出 JSON")
+    q.set_defaults(func=_ai_usage)
 
     q = ai.add_parser("jobs", help="查看 AI 作业记录")
     q.add_argument("--limit", type=int, default=20)

@@ -171,6 +171,33 @@ class TestExtraction(BaseCase):
         self.assertIn(self.doc["title"], prompt)
         self.assertIn(self.f1, prompt)
 
+
+    def test_skip_existing_returns_without_calling_model(self):
+        first, result, transport = self.run_extract()
+        self.assertEqual(result["proposal_count"], 4)
+        # 同一份资料第二次：默认不重复烧 token
+        llm, transport2 = fake_llm(self.reply())
+        extraction = self.seed_prompts(llm)
+        skipped = extraction.run(self.doc["id"], skip_existing=True)
+        self.assertTrue(skipped["skipped"])
+        self.assertEqual(skipped["document_id"], self.doc["id"])
+        self.assertTrue(skipped["reason"])
+        self.assertEqual(transport2.calls, [])
+
+    def test_skip_existing_ignores_failed_jobs(self):
+        # 造一条失败的提取作业，不应被当成「已成功提取」
+        self.store.insert("ai_job", {
+            "job_type": "document_extract", "status": "failed",
+            "input_scope": json.dumps({"document_id": self.doc["id"]}),
+            "created_at": "2026-01-01T00:00:00Z",
+        })
+        self.store.commit()
+        llm, transport = fake_llm(self.reply())
+        extraction = self.seed_prompts(llm)
+        result = extraction.run(self.doc["id"], skip_existing=True)
+        self.assertFalse(result.get("skipped"))
+        self.assertEqual(len(transport.calls), 1)
+
     def test_existing_project_is_reused_not_duplicated(self):
         extraction, result, _ = self.run_extract()
         proposals = {self.store.get("change_proposal", pid)["diff_summary"]: pid

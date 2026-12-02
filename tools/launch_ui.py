@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""一键启动本地只读界面：构建（必要时）→ 起服务 → 打开浏览器。
+"""一键启动本地界面：构建（必要时）→ 起服务 → 打开浏览器。
 
 双击根目录的「启动个人成长档案.cmd」即可；也可以在命令行执行：
 
@@ -13,6 +13,7 @@ import argparse
 import os
 import socket
 import subprocess
+import urllib.request
 import sys
 import threading
 import time
@@ -25,16 +26,43 @@ sys.path.insert(0, str(ROOT))
 from app.web import make_server  # noqa: E402
 
 
-def free_port(start: int) -> int:
+def port_occupied(port: int, host: str = "127.0.0.1") -> bool:
+    """端口上是否已经有东西在服务。
+
+    只做 bind 探测是不够的：Windows 上带 SO_REUSEADDR 的 bind 在端口已被监听时也会成功，
+    于是新进程「启动成功」，浏览器却被老进程接走——表现就是新路由 404。
+    这里改成连一下：能连上就说明被别人占着。
+    """
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.settimeout(0.4)
+        try:
+            probe.connect((host, port))
+        except OSError:
+            return False
+        return True
+
+
+def free_port(start: int, host: str = "127.0.0.1") -> int:
     for port in range(start, start + 20):
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if port_occupied(port, host):
+            continue
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
             try:
-                s.bind(("127.0.0.1", port))
+                probe.bind((host, port))
             except OSError:
                 continue
             return port
-    raise SystemExit(f"从 {start} 起连续 20 个端口都被占用，请手动 --port 指定")
+    print(f"[启动] 从 {start} 起连续 20 个端口都被占用，改用系统分配的端口。")
+    return 0
+
+
+def healthy(url: str, timeout: float = 3.0) -> bool:
+    """真的问一句 /api/health：确认接走请求的是刚起的这个进程，而不是残留的老实例。"""
+    try:
+        with urllib.request.urlopen(url + "api/health", timeout=timeout) as response:
+            return response.status == 200 and b'"ok"' in response.read(200)
+    except Exception:
+        return False
 
 
 def ensure_dist() -> None:
@@ -58,10 +86,21 @@ def main() -> int:
     ensure_dist()
     port = free_port(args.port)
     server = make_server(args.db, port)
+    port = server.server_address[1]
     thread = threading.Thread(target=server.serve_forever, name="web", daemon=True)
     thread.start()
 
     url = f"http://127.0.0.1:{port}/"
+    if not healthy(url):
+        # 端口上还有残留实例在应答：换成系统分配的端口，避免浏览器打开的是老进程
+        print(f"[启动] {port} 端口被残留进程占用，改用随机端口。")
+        server.shutdown()
+        server.server_close()
+        server = make_server(args.db, 0)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, name="web", daemon=True)
+        thread.start()
+        url = f"http://127.0.0.1:{port}/"
     print(f"[启动] 界面已就绪：{url}")
     print(f"[启动] 数据库：{args.db}")
     print("[启动] 关闭这个窗口或按 Ctrl+C 结束。")

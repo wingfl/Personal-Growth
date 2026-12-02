@@ -37,6 +37,13 @@ _META = re.compile(r"(已有成果描述[^。；]*[。；]?|做到的程度[^。
 
 _RISKY_NUMBER = re.compile(r"\d+(?:\.\d+)?\s*%|\d+\s*%|￥\s*\d|\d+\s*万|\d+\s*人|\d+\s*个(?!月)")
 
+# 批量介绍：一次给多个项目，仍逐条输出编号与介绍，方便映射回项目。
+BATCH_SYSTEM_PROMPT = SYSTEM_PROMPT + (
+    "\n输入是一个 JSON 数组，每个元素是一个项目（含「序号」）。\n"
+    "输出一个 JSON 对象：{\"items\": [{\"序号\": 1, \"介绍\": \"三句介绍\"}, ...]}，"
+    "序号与输入一一对应，不要漏项、不要输出序号之外的字段。"
+)
+
 
 def strip_number_sentences(text):
     """把带没给过的量（百分比/金额/人数）的句子整句去掉，保留其余事实陈述。"""
@@ -146,12 +153,9 @@ class ProjectCurator:
         body = "档案中有 %d 条记录，涉及%s%s。" % (f["count"], sample, tail)
         return head + "，" + body
 
-    def generate(self, project, model=None, temperature=0.3):
+    def messages(self, project):
+        """待发送的提示词（不调用模型）；generate 与用量审计共用这一份。"""
         f = self.facts(project)
-        if not f["titles"]:
-            return ""
-        if self.llm is None:
-            return self.draft(project)
         payload = {
             "项目名称": f["name"],
             "时间": [f["start"], f["end"]],
@@ -159,12 +163,21 @@ class ProjectCurator:
             "已有成果描述": f["outcome"],
             "相关事项标题": f["titles"],
         }
-        messages = [
+        return [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": json.dumps(payload, ensure_ascii=False, indent=1)},
         ]
+
+    def generate(self, project, model=None, temperature=0.3):
+        f = self.facts(project)
+        if not f["titles"]:
+            return ""
+        if self.llm is None:
+            return self.draft(project)
+        messages = self.messages(project)
         try:
-            reply = self.llm.chat(messages, temperature=temperature, max_tokens=4096)
+            reply = self.llm.chat(messages, temperature=temperature, max_tokens=4096,
+                                  feature="project_intro")
         except LLMError:
             return self.draft(project)
         text = clean_intro((reply.text or "").strip().strip('"'), f["name"])
@@ -177,6 +190,63 @@ class ProjectCurator:
         self.store.update("project", project_id, {"intro": text})
         self.store.commit()
         return text
+
+    def generate_many(self, projects, model=None, temperature=0.3, batch_size=5):
+        """批量生成项目介绍：每批共用一次 system 提示词，省掉重复的 token。
+
+        返回 {project_id: intro}；某批失败或解析不出对应项时，逐个走
+        generate() 的兜底（规则稿），保证结果不缺项。generate() 单项目
+        签名保持不变，单项目调用方与测试不受影响。
+        """
+        results = {}
+        projects = [p for p in projects if self.facts(p)["titles"]]
+        usable = [p for p in projects if self.llm is not None]
+        fallback = [p for p in projects if self.llm is None]
+        for p in fallback:
+            results[p["id"]] = self.draft(p)
+
+        for start in range(0, len(usable), batch_size):
+            batch = usable[start:start + batch_size]
+            payload = [self.facts(p) for p in batch]
+            # 每个项目一个编号 + 名称，方便模型按序回传、也便于我们映射回 id
+            items = [{"序号": i + 1, "项目名称": f["name"],
+                      "时间": [f["start"], f["end"]], "我的角色": f["role"],
+                      "已有成果描述": f["outcome"], "相关事项标题": f["titles"]}
+                     for i, f in enumerate(payload)]
+            messages = [
+                {"role": "system", "content": BATCH_SYSTEM_PROMPT},
+                {"role": "user", "content": json.dumps(items, ensure_ascii=False)},
+            ]
+            parsed = {}
+            try:
+                reply = self.llm.chat(messages, temperature=temperature, max_tokens=4096,
+                                      feature="project_intro_batch", json_object=True)
+                data = json.loads((reply.text or "").strip())
+                entries = data.get("items") if isinstance(data, dict) else data
+                if isinstance(entries, list):
+                    for entry in entries:
+                        if not isinstance(entry, dict):
+                            continue
+                        key = entry.get("序号") or entry.get("index")
+                        text = entry.get("介绍") or entry.get("intro") or entry.get("text")
+                        if key is None or not text:
+                            continue
+                        try:
+                            idx = int(key) - 1
+                        except (TypeError, ValueError):
+                            continue
+                        if 0 <= idx < len(batch):
+                            parsed[batch[idx]["id"]] = text
+            except (LLMError, ValueError, TypeError):
+                parsed = {}
+            for p in batch:
+                if p["id"] in parsed:
+                    text = clean_intro(parsed[p["id"]], p["name"])
+                    text = strip_number_sentences(text)
+                    results[p["id"]] = text if len(text) >= 15 else self.draft(p)
+                else:
+                    results[p["id"]] = self.generate(p, model=model, temperature=temperature)
+        return results
 
 
 def make_curator(store, model=None):

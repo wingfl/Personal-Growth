@@ -1,0 +1,25 @@
+{
+  "name": "Mehta 12 项能力（分组摘要）",
+  "source": "Mehta AI PM competency framework（公开摘要，离线子集）",
+  "note": "只保留分组与 code 前缀映射：模板按分组给权重，不复制原文。",
+  "groups": {
+    "产品与用户": {"code": "PU", "order": 1},
+    "交付与质量": {"code": "DQ", "order": 2},
+    "协作与影响": {"code": "CO", "order": 3},
+    "复盘与迁移": {"code": "CG", "order": 4}
+  },
+  "items": [
+    {"id": "M01", "group": "PU", "name": "用户与场景理解", "code": "PU1"},
+    {"id": "M02", "group": "PU", "name": "方案与交付物设计", "code": "PU2"},
+    {"id": "M03", "group": "PU", "name": "数据与指标思辨", "code": "PU3"},
+    {"id": "M04", "group": "DQ", "name": "交付节奏与推进", "code": "DQ1"},
+    {"id": "M05", "group": "DQ", "name": "质量与验收", "code": "DQ2"},
+    {"id": "M06", "group": "DQ", "name": "风险与取舍", "code": "DQ3"},
+    {"id": "M07", "group": "CO", "name": "跨团队协作", "code": "CO1"},
+    {"id": "M08", "group": "CO", "name": "表达与说服", "code": "CO2"},
+    {"id": "M09", "group": "CO", "name": "向上管理与对齐", "code": null},
+    {"id": "M10", "group": "CG", "name": "领域与业务理解", "code": "CG1"},
+    {"id": "M11", "group": "CG", "name": "复盘与方法沉淀", "code": "CG2"},
+    {"id": "M12", "group": "CG", "name": "方法论迁移", "code": null}
+  ]
+}

@@ -98,6 +98,9 @@ def ingest(store, path, target_role=None, role_family=None):
             except ValueError:
                 skipped += 1
                 continue
+            if not relevant(row):
+                skipped += 1
+                continue
             platform = row.get("platform") or "other"
             external_id = str(row.get("external_id") or "").strip()
             title = (row.get("title") or "").strip()
@@ -198,7 +201,68 @@ REQUIREMENT_RULES = (
     ("CG2", ("复盘", "方法论", "沉淀", "总结")),
 )
 
-BAND_NAMES = {"low": "中位以下", "mid": "中位到 P75", "high": "P75 以上"}
+BAND_NAMES = {"low": "低位", "mid": "中位", "high": "高位"}
+
+# 只保留互联网/软件方向的产品岗：标题必须是产品经理类，排除硬件/教育/零售/制造等行业。
+_PM_TITLE = re.compile(r"产品(经理|主管|负责人|总监|专员|策划|专家)")
+_OFF_DOMAIN = (
+    "硬件", "嵌入式", "单片机", "pcb", "结构设计", "射频", "光学", "模具",
+    "机械", "电气", "电子", "半导体", "芯片", "冷板", "热设计", "工艺",
+    "售前", "销售", "大客户", "门店", "零售", "商超", "连锁", "招商", "加盟",
+    "讲师", "教师", "老师", "培训", "课程", "教研", "教务", "班主任", "助教",
+    "教育", "招生", "医疗", "医学", "临床", "医药", "护理", "建筑", "施工",
+    "装修", "房地产", "物业", "餐饮", "食品", "农业", "养殖", "水产", "植物",
+    "汽车", "车载", "保险", "银行", "证券", "储能", "水泵", "风电", "光伏",
+    "新能源", "电池", "材料", "薄膜", "包装", "箱包", "印刷", "工业品", "mro",
+    "仪器", "设备", "器械", "耗材", "贸易", "进出口", "人力资源", "养老",
+    "电力", "化工", "玩具", "礼品", "酒", "饮品", "金融",
+)
+# 标题里出现「电商/跨境」视为平台卖货类产品岗；只出现在标签里时（如 ERP 的财务/电商模块）不算。
+_OFF_TITLE_EXTRA = ("电商", "跨境", "美妆")
+_TAG_OFF = tuple(w for w in _OFF_DOMAIN if w not in ("人力资源", "财务"))
+_TITLE_ON = ("软件", "系统", "平台", "saas", "b端", "后台", "中台", "内部",
+             "小程序", "数字化", "信息化", "erp", "crm")
+_ON_DOMAIN = (
+    "软件", "it服务", "互联网", "计算机", "人工智能", "云计算", "物联网",
+    "saas", "游戏", "数据服务", "信息服务", "产业互联网", "广告", "营销",
+    "平台", "系统",
+)
+_TITLE_SKIP = ("助理", "专员", "实习")
+_IND_OFF = ("硬件", "储能", "光伏", "新能源", "电子", "半导体", "机械", "化工",
+            "食品", "汽车", "医疗", "教育", "培训", "零售", "贸易", "金融", "证券")
+_JD_OFF = ("储能", "光伏", "逆变器", "锂电池", "风电", "新能源", "单片机", "pcb", "射频", "医疗器械")
+
+
+def relevant(row):
+    """是否对口：产品经理类岗位，且属于互联网/软件行业。
+
+    先排除标题和标签里的硬件、教育、零售、制造等行业词；再要求行业或 JD 里有软件信号，
+    避免「产品经理（储能/消毒剂/新酒饮）」这类被关键词捎带进来的岗位。
+    """
+    title = (row.get("title") or "").strip()
+    if not _PM_TITLE.search(title) or any(word in title for word in _TITLE_SKIP):
+        return False
+    if "$" in title or "元/天" in (row.get("salary_text") or "") or "元/时" in (row.get("salary_text") or ""):
+        return False
+    if any(word in title for word in _OFF_DOMAIN + _OFF_TITLE_EXTRA):
+        return False
+    tags = " ".join(str(tag) for tag in _as_list(row.get("tags"))).lower()
+    # 标签里常见「人力资源」「财务」等系统模块词，不能当成岗位方向排除
+    if any(word in tags for word in _TAG_OFF):
+        return False
+    # 标题自带软件/系统/平台类信号时，不要求行业一定在互联网软件名单里
+    if any(word.lower() in title.lower() for word in _TITLE_ON):
+        return True
+    # 「电子商务」里的「电子」不是硬件电子，先归一化再判断
+    industry = (row.get("industry") or "").lower().replace("电子商务", "电商")
+    if any(word in industry for word in _IND_OFF):
+        return False
+    if any(word in industry for word in _ON_DOMAIN):
+        return True
+    jd = (row.get("jd_text") or "")[:500].lower()
+    if any(word in jd for word in _JD_OFF):
+        return False
+    return any(word in jd for word in ("系统", "平台", "软件", "saas", "app", "小程序"))
 
 
 def requirements_of(row):
@@ -227,8 +291,11 @@ def _mid(row):
 
 
 def _load(store, city=None):
+    """读样本。入库时已经过滤过一次，这里再过滤是兜住历史数据与直接 insert 的行；
+    所以直接写库的测试数据也要带 industry（或标题里有软件类信号），否则报表里看不见。"""
     where = {"city": city} if city else None
-    return store.list("job_posting", where=where, limit=5000)
+    return [row for row in store.list("job_posting", where=where, limit=5000)
+            if relevant(row)]
 
 
 def _evidence_counts(store):
@@ -242,6 +309,35 @@ def _evidence_counts(store):
                 info["count"] += 1
                 break
     return counts
+
+
+
+def salary_pool(rows, salary=None, bins=14):
+    """把每条岗位的薪资下限/上限摊在一条轴上：返回整体最低、最高与区间密度。
+
+    密度按「有多少条岗位的区间覆盖了这一格」计算，用于前端给区间上色（越深越集中）。
+    """
+    pairs = [(r.get("salary_min"), r.get("salary_max")) for r in rows
+             if r.get("salary_min") and r.get("salary_max")
+             and 1000 <= r.get("salary_min") and r.get("salary_max") <= 200000]
+    if not pairs:
+        return {"min": None, "max": None, "step": None, "bins": [],
+                "salary": salary, "samples": 0}
+    lo = min(p[0] for p in pairs)
+    hi = max(p[1] for p in pairs)
+    if hi <= lo:
+        hi = lo + 1000
+    step = max(500, int(round((hi - lo) / float(bins) / 500.0)) * 500)
+    out = []
+    start = lo
+    while start < hi:
+        end = min(start + step, hi)
+        count = sum(1 for a, b in pairs if b >= start and a < end)
+        out.append({"from": start, "to": end, "count": count,
+                    "ratio": round(count * 100.0 / len(pairs), 1)})
+        start = end
+    return {"min": lo, "max": hi, "step": step, "bins": out,
+            "salary": salary, "samples": len(pairs)}
 
 
 def analyze(store, city=None, salary=None):
@@ -278,7 +374,8 @@ def analyze(store, city=None, salary=None):
         for row in items:
             for code, needle in requirements_of(row):
                 counter[code] = counter.get(code, 0) + 1
-        top = sorted(counter.items(), key=lambda kv: -kv[1])[:6]
+        # 全量给出，不截断：前端画能力×薪资档热力图需要每一档的完整占比
+        top = sorted(counter.items(), key=lambda kv: (-kv[1], kv[0]))
         band_out.append({
             "key": key,
             "name": BAND_NAMES[key],
@@ -299,17 +396,20 @@ def analyze(store, city=None, salary=None):
         below = len([m for m in mids if m < salary])
         percentile = round(below * 100.0 / len(mids), 1)
 
+    # 高薪档的能力要求统计一次，供给（我的证据）另算，前端才能画「需求 × 证据」四象限
+    high_counter = {}
+    high_examples = {}
+    for row in high:
+        for code, _needle in requirements_of(row):
+            high_counter[code] = high_counter.get(code, 0) + 1
+            high_examples.setdefault(code, [])
+            title = row.get("title")
+            if title and title not in high_examples[code]:
+                high_examples[code].append(title)
+
     gaps = []
     if high:
-        counter = {}
-        examples = {}
-        for row in high:
-            for code, needle in requirements_of(row):
-                counter[code] = counter.get(code, 0) + 1
-                examples.setdefault(code, [])
-                if row.get("title") not in examples[code]:
-                    examples[code].append(row.get("title"))
-        for code, n in counter.items():
+        for code, n in high_counter.items():
             share = n * 100.0 / len(high)
             ev = evidence.get(code, {}).get("count", 0)
             gaps.append({
@@ -318,13 +418,40 @@ def analyze(store, city=None, salary=None):
                 "high_count": n,
                 "high_share": round(share, 1),
                 "evidence": ev,
-                "examples": [t for t in examples.get(code, []) if t][:3],
+                "examples": [t for t in high_examples.get(code, []) if t][:3],
             })
         # 高薪岗位提得多、我证据少的排前面
         for item in gaps:
             coverage = min(item["evidence"], 20) / 20.0
             item["score"] = round(item["high_share"] * (1 - coverage), 1)
         gaps.sort(key=lambda x: -x["score"])
+
+    # 供给口径：每项能力当前的证据数；与高薪档要求占比配对，供四象限用
+    fit = []
+    for code, info in evidence.items():
+        n = high_counter.get(code, 0)
+        fit.append({
+            "code": code,
+            "name": info["name"],
+            "high_count": n,
+            "high_share": round(n * 100.0 / len(high), 1) if high else 0.0,
+            "evidence": info["count"],
+        })
+    fit.sort(key=lambda x: (-x["high_share"], x["code"]))
+
+    # 每个岗位一个点：薪资散点图要看见样本本身，而不是被聚合成平滑色带
+    points = []
+    for row in rows:
+        mid = _mid(row)
+        if not mid:
+            continue
+        points.append({
+            "salary": round(mid),
+            "band": band_of(mid) or "mid",
+            "title": (row.get("title") or "")[:60],
+            "company": (row.get("company") or "")[:40],
+            "city": row.get("city") or "",
+        })
 
     my_band = band_of(salary)
     next_at = None
@@ -333,8 +460,12 @@ def analyze(store, city=None, salary=None):
     elif my_band == "mid":
         next_at = p75
 
+    where = {"city": city} if city else None
+    excluded = len(store.list("job_posting", where=where, limit=5000)) - len(rows)
+
     return {
         "samples": len(rows),
+        "excluded": excluded,
         "salary_samples": len(mids),
         "p25": p25, "p50": p50, "p75": p75,
         "salary": salary,
@@ -346,7 +477,11 @@ def analyze(store, city=None, salary=None):
         "bands": band_out,
         "gaps": gaps,
         "recommendations": gaps[:2],
+        "fit": fit,
+        "high_postings": len(high),
+        "salary_points": points[:500],
         "benchmarks": benchmarks(store, city=city),
+        "pool": salary_pool(rows, salary=salary),
     }
 
 
@@ -386,11 +521,14 @@ def benchmarks(store, city=None):
 def summary(store, city=None):
     """按岗位族 + 关键词汇总样本数、薪资分位与高频标签。"""
     where = {"city": city} if city else None
-    rows = store.list("job_posting", where=where, limit=5000)
+    total = len(store.list("job_posting", where=where, limit=5000))
+    rows = [row for row in store.list("job_posting", where=where, limit=5000) if relevant(row)]
     groups = {}
     for row in rows:
-        key = (row.get("role_family") or "other", row.get("keyword") or "")
-        groups.setdefault(key, []).append(row)
+        keyword = row.get("keyword") or ""
+        # 早期入库的岗位没写 role_family，按关键词补算，避免同名方向被拆成多组
+        family = role_family_for(keyword, "")
+        groups.setdefault((family, keyword), []).append(row)
 
     out = []
     for (family, keyword), items in sorted(groups.items(), key=lambda kv: -len(kv[1])):
@@ -403,10 +541,15 @@ def summary(store, city=None):
             for tag in _as_list(it.get("tags")):
                 tags[tag] = tags.get(tag, 0) + 1
         top_tags = sorted(tags.items(), key=lambda kv: -kv[1])[:12]
+        lo_hi = [(it["salary_min"], it["salary_max"]) for it in items
+                 if it.get("salary_min") and it.get("salary_max")
+                 and 1000 <= it["salary_min"] and it["salary_max"] <= 200000]
         out.append({
             "role_family": family,
             "keyword": keyword,
             "postings": len(items),
+            "salary_lo": min(p[0] for p in lo_hi) if lo_hi else None,
+            "salary_hi": max(p[1] for p in lo_hi) if lo_hi else None,
             "salary_p25": _percentile(mids, 0.25),
             "salary_p50": _percentile(mids, 0.50),
             "salary_p75": _percentile(mids, 0.75),
@@ -417,6 +560,7 @@ def summary(store, city=None):
     return {
         "generated_at": _now(),
         "total_postings": len(rows),
+        "excluded": total - len(rows),
         "cities": sorted({r.get("city") for r in rows if r.get("city")}),
         "groups": out,
     }

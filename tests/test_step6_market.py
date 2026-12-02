@@ -7,7 +7,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app.market import ingest, parse_salary, role_family_for, summary
+from app.market import ingest, parse_salary, relevant, role_family_for, summary
 from app.store import Store
 
 
@@ -49,10 +49,13 @@ class TestIngest(unittest.TestCase):
         self.store = Store(db)
         self.path = os.path.join(self.tmp, "jobs.jsonl")
         rows = [
+            # 行业写清楚，否则会被 ingest 的对口过滤（relevant）判为不对口
             {"platform": "51job", "external_id": "1", "title": "AI产品经理", "company": "A",
-             "city": "杭州", "salary_text": "1-2万", "tags": ["SQL", "PRD"], "keyword": "AI产品经理"},
+             "city": "杭州", "salary_text": "1-2万", "tags": ["SQL", "PRD"],
+             "industry": "互联网", "keyword": "AI产品经理"},
             {"platform": "51job", "external_id": "2", "title": "产品经理", "company": "B",
-             "city": "杭州", "salary_text": "面议", "tags": ["B端"], "keyword": "产品经理"},
+             "city": "杭州", "salary_text": "面议", "tags": ["B端"],
+             "industry": "计算机软件", "keyword": "产品经理"},
         ]
         with open(self.path, "w", encoding="utf-8") as fh:
             for row in rows:
@@ -61,6 +64,14 @@ class TestIngest(unittest.TestCase):
     def tearDown(self):
         self.store.close()
         shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_relevant_filters_off_domain(self):
+        # 对口 = 产品经理类 + 互联网/软件行业；硬件/储能类即使标题对也不入库
+        self.assertTrue(relevant({"title": "AI产品经理", "industry": "互联网"}))
+        self.assertTrue(relevant({"title": "B端产品经理", "tags": ["SaaS"]}))
+        self.assertFalse(relevant({"title": "产品经理（储能）", "industry": "新能源"}))
+        self.assertFalse(relevant({"title": "产品助理", "industry": "互联网"}))
+        self.assertFalse(relevant({"title": "硬件产品经理", "industry": "互联网"}))
 
     def test_ingest_and_dedupe(self):
         stats = ingest(self.store, self.path)
@@ -101,13 +112,13 @@ class TestMarketAnalysis(_StoreCase):
     def _seed(self):
         rows = [
             {"platform": "51job", "external_id": "a", "title": "AI产品经理", "city": "杭州",
-             "salary_text": "1.5-2万", "salary_min": 15000, "salary_max": 20000, "tags": ["数据分析", "PRD"], "keyword": "AI产品经理",
+             "salary_text": "1.5-2万", "salary_min": 15000, "salary_max": 20000, "tags": ["数据分析", "PRD"], "industry": "互联网", "keyword": "AI产品经理",
              "fetched_at": "2026-11-27T00:00:00Z"},
             {"platform": "51job", "external_id": "b", "title": "产品经理", "city": "杭州",
-             "salary_text": "1-1.2万", "salary_min": 10000, "salary_max": 12000, "tags": ["用户调研"], "keyword": "产品经理",
+             "salary_text": "1-1.2万", "salary_min": 10000, "salary_max": 12000, "tags": ["用户调研"], "industry": "计算机软件", "keyword": "产品经理",
              "fetched_at": "2026-11-27T00:00:00Z"},
             {"platform": "51job", "external_id": "c", "title": "高级产品经理", "city": "杭州",
-             "salary_text": "2.5-3万", "salary_min": 25000, "salary_max": 30000, "tags": ["数据分析", "跨团队协作"], "keyword": "产品经理",
+             "salary_text": "2.5-3万", "salary_min": 25000, "salary_max": 30000, "tags": ["数据分析", "跨团队协作"], "industry": "互联网", "keyword": "产品经理",
              "fetched_at": "2026-11-27T00:00:00Z"},
         ]
         for row in rows:

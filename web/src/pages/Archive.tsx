@@ -6,13 +6,12 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input, Select, Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/input";
-import { Rhythm } from "./Insights";
 import { ErrorState, EmptyState, PageSkeleton } from "@/components/ui/states";
 import { ITEM_TYPE_LABEL as TYPE_LABEL, DATE_PRECISION_LABEL } from "@/lib/labels";
 import { day } from "@/lib/utils";
 
 type ItemsPayload = { total: number; items: ItemCard[] };
-type ProjectsPayload = { total: number; items: ProjectCard[] };
+type ProjectsPayload = { total: number; items: ProjectCard[]; span: { start: string; end: string } | null };
 type ProjectDetail = {
   project: ProjectCard & { intro?: string | null; background?: string | null; outcome_summary?: string | null; contribution_summary?: string | null };
   items: (ItemCard & { domain_name?: string | null })[];
@@ -33,19 +32,21 @@ type DocsPayload = { total: number; items: DocCard[] };
 
 export function Archive() {
   const [params, setParams] = useSearchParams();
-  const [tab, setTab] = useState("items");
+  const [tab, setTab] = useState(params.get("tab") ?? "items");
   const [query, setQuery] = useState("");
   const [type, setType] = useState("");
   const [projectId, setProjectId] = useState(params.get("project") ?? "");
   const [detail, setDetail] = useState<string | null>(params.get("project"));
+  // 档案的默认心智是时间线；表格是「要查具体一条」时的第二选择
+  const [view, setView] = useState<"timeline" | "table">("timeline");
 
   const itemPath = useMemo(() => {
-    const search = new URLSearchParams({ limit: "100" });
+    const search = new URLSearchParams({ limit: view === "timeline" ? "200" : "100" });
     if (query.trim()) search.set("q", query.trim());
     if (type) search.set("type", type);
     if (projectId) search.set("project_id", projectId);
     return `/api/items?${search.toString()}`;
-  }, [query, type, projectId]);
+  }, [query, type, projectId, view]);
 
   const items = useApi<ItemsPayload>(itemPath);
   const projects = useApi<ProjectsPayload>("/api/projects");
@@ -71,10 +72,9 @@ export function Archive() {
 
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList>
-          <TabsTrigger value="items">事项 {items.data ? `(${items.data.total})` : ""}</TabsTrigger>
-          <TabsTrigger value="projects">项目 {projects.data ? `(${projects.data.total})` : ""}</TabsTrigger>
-          <TabsTrigger value="documents">资料 {documents.data ? `(${documents.data.total})` : ""}</TabsTrigger>
-          <TabsTrigger value="rhythm">节奏</TabsTrigger>
+          <TabsTrigger value="items">事项</TabsTrigger>
+          <TabsTrigger value="projects">项目</TabsTrigger>
+          <TabsTrigger value="documents">资料</TabsTrigger>
         </TabsList>
 
         <TabsContent value="items" className="mt-4 space-y-4">
@@ -112,6 +112,28 @@ export function Archive() {
             )}
           </div>
 
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-2xs text-muted-foreground">
+              {items.data && items.data.total > items.data.items.length
+                ? "按发生时间分组"
+                : "按发生时间分组"}
+            </p>
+            <div className="inline-flex rounded-md border border-border p-0.5">
+              {([["timeline", "时间轴"], ["table", "表格"]] as const).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  onClick={() => setView(value)}
+                  className={`rounded px-2 py-1 text-xs transition-colors ${
+                    view === value ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           {items.loading ? (
             <PageSkeleton rows={2} />
           ) : items.error ? (
@@ -123,54 +145,58 @@ export function Archive() {
               action={<Button variant="outline" onClick={() => { setQuery(""); setType(""); setProjectId(""); }}>清除筛选</Button>}
             />
           ) : (
+            view === "timeline" ? (
+              <Timeline items={items.data?.items ?? []} />
+            ) : (
             <div className="overflow-x-auto rounded-lg border border-border bg-card">
-              <table className="w-full min-w-[600px] text-sm">
-                <thead className="bg-muted/60 text-left text-xs text-muted-foreground">
-                  <tr>
-                    <th className="px-4 py-2.5 font-medium">时间</th>
-                    <th className="px-4 py-2.5 font-medium">事项</th>
-                    <th className="px-4 py-2.5 font-medium">类型</th>
-                    <th className="px-4 py-2.5 font-medium">项目</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {items.data?.items.map((item) => (
-                    <tr key={item.id} className="border-t border-border hover:bg-muted/40">
-                      <td className="num whitespace-nowrap px-4 py-2.5 text-xs text-muted-foreground">
-                        {day(item.occurred_at)}
-                        {item.date_precision && item.date_precision !== "day" && (
-                          <span className="ml-1 text-2xs opacity-70">
-                            {DATE_PRECISION_LABEL[item.date_precision] ?? item.date_precision}
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-4 py-2.5">
-                        <div className="flex items-center gap-2">
-                          <span>{item.title}</span>
-                          {item.is_routine && <Badge variant="muted">例行</Badge>}
-                          {item.is_follow_up_needed && <Badge variant="warning">待跟进</Badge>}
-                        </div>
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-2.5 text-xs text-muted-foreground">
-                        {TYPE_LABEL[item.item_type ?? ""] ?? item.item_type ?? "—"}
-                      </td>
-                      <td className="px-4 py-2.5 text-xs">
-                        {item.project_name ? (
-                          <button
-                            className="text-primary hover:underline"
-                            onClick={() => { setProjectId(item.project_id ?? ""); setDetail(item.project_id); setTab("projects"); }}
-                          >
-                            {item.project_name}
-                          </button>
-                        ) : (
-                          <span className="text-muted-foreground">—</span>
-                        )}
-                      </td>
+                <table className="w-full min-w-[600px] text-sm">
+                  <thead className="bg-muted/60 text-left text-xs text-muted-foreground">
+                    <tr>
+                      <th className="px-4 py-2.5 font-medium">时间</th>
+                      <th className="px-4 py-2.5 font-medium">事项</th>
+                      <th className="px-4 py-2.5 font-medium">类型</th>
+                      <th className="px-4 py-2.5 font-medium">项目</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody>
+                    {items.data?.items.map((item) => (
+                      <tr key={item.id} className="border-t border-border hover:bg-muted/40">
+                        <td className="num whitespace-nowrap px-4 py-2.5 text-xs text-muted-foreground">
+                          {day(item.occurred_at)}
+                          {item.date_precision && item.date_precision !== "day" && (
+                            <span className="ml-1 text-2xs opacity-70">
+                              {DATE_PRECISION_LABEL[item.date_precision] ?? item.date_precision}
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <div className="flex items-center gap-2">
+                            <span>{item.title}</span>
+                            {item.is_routine && <Badge variant="muted">例行</Badge>}
+                            {item.is_follow_up_needed && <Badge variant="warning">待跟进</Badge>}
+                          </div>
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-2.5 text-xs text-muted-foreground">
+                          {TYPE_LABEL[item.item_type ?? ""] ?? item.item_type ?? "—"}
+                        </td>
+                        <td className="px-4 py-2.5 text-xs">
+                          {item.project_name ? (
+                            <button
+                              className="text-primary hover:underline"
+                              onClick={() => { setProjectId(item.project_id ?? ""); setDetail(item.project_id); setTab("projects"); }}
+                            >
+                              {item.project_name}
+                            </button>
+                          ) : (
+                            <span className="text-muted-foreground">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )
           )}
         </TabsContent>
 
@@ -182,6 +208,13 @@ export function Archive() {
           ) : (
             <div className="grid gap-4 lg:grid-cols-[1fr_360px]">
               <div className="grid gap-3 sm:grid-cols-2">
+                {projects.data?.span && (
+                  <div className="flex items-center justify-between text-2xs text-muted-foreground sm:col-span-2">
+                    <span className="num">{projects.data.span.start}</span>
+                    <span>每个项目一条横条，跨度按事项的最早 / 最晚日期推算</span>
+                    <span className="num">{projects.data.span.end}</span>
+                  </div>
+                )}
                 {projects.data?.items.map((project) => (
                   <button
                     key={project.id}
@@ -199,11 +232,27 @@ export function Archive() {
                     <p className="mt-1 line-clamp-3 text-sm text-muted-foreground">
                       {project.intro || project.goal || "暂无项目介绍"}
                     </p>
-                    <div className="mt-2 flex items-center gap-2 text-2xs text-muted-foreground">
-                      <span className="num">{project.item_count} 条事项</span>
-                      <span>·</span>
-                      <span>最近 {day(project.last_activity)}</span>
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                      {(project.capabilities ?? []).map((cap) => (
+                        <span
+                          key={cap.name}
+                          className="rounded bg-primary-weak px-1.5 py-0.5 text-2xs text-foreground"
+                          title={`${cap.count} 条证据`}
+                        >
+                          {cap.name}
+                          <span className="num ml-1 font-medium">
+                            {cap.avg_strength == null ? "—" : cap.avg_strength.toFixed(1)}
+                          </span>
+                        </span>
+                      ))}
+                      {(project.capabilities ?? []).length === 0 && (
+                        <span className="text-2xs text-muted-foreground">还没有能力证据</span>
+                      )}
                     </div>
+                    <div className="mt-1 text-2xs text-muted-foreground">
+                      {project.item_count} 条事项 · 最近 {day(project.last_activity)}
+                    </div>
+                    <SpanBar project={project} span={projects.data?.span ?? null} />
                   </button>
                 ))}
                 {projects.data?.items.length === 0 && (
@@ -333,9 +382,6 @@ export function Archive() {
             </div>
           )}
         </TabsContent>
-        <TabsContent value="rhythm" className="mt-4">
-          <Rhythm />
-        </TabsContent>
 
       </Tabs>
     </div>
@@ -347,6 +393,132 @@ function Field({ label, value }: { label: string; value?: string | null }) {
     <div>
       <div className="text-xs text-muted-foreground">{label}</div>
       <p className="mt-0.5 text-sm leading-6">{value || <span className="text-muted-foreground">未填写</span>}</p>
+    </div>
+  );
+}
+
+/**
+ * 项目跨度条：project.end_date 全为 NULL，只能按事项的最早/最晚日期推。
+ * 宽度是相对全部项目的时间窗，所以能横向比较「谁拉得长、谁刚起步」。
+ */
+function SpanBar({
+  project,
+  span,
+}: {
+  project: ProjectCard;
+  span: { start: string; end: string } | null;
+}) {
+  if (!span || !project.span_start || !project.span_end) return null;
+  const total = Date.parse(span.end) - Date.parse(span.start);
+  if (!(total > 0)) return null;
+  const left = ((Date.parse(project.span_start) - Date.parse(span.start)) / total) * 100;
+  const width = Math.max(((Date.parse(project.span_end) - Date.parse(project.span_start)) / total) * 100, 1.5);
+  const days = Math.round((Date.parse(project.span_end) - Date.parse(project.span_start)) / 86400000) + 1;
+  const tone =
+    project.status === "active"
+      ? "bg-primary/70"
+      : project.status === "done"
+        ? "bg-muted-foreground/40"
+        : "bg-primary/35";
+  // 月份刻度：让不同卡片上的横条能在同一把尺子上比较，而不是各看各的长度
+  const ticks: number[] = [];
+  const cursor = new Date(span.start);
+  cursor.setDate(1);
+  for (;;) {
+    const next = new Date(cursor.getFullYear(), cursor.getMonth() + 1, 1);
+    if (next.getTime() > Date.parse(span.end)) break;
+    if (next.getTime() > Date.parse(span.start)) {
+      ticks.push(((next.getTime() - Date.parse(span.start)) / total) * 100);
+    }
+    cursor.setMonth(cursor.getMonth() + 1);
+  }
+  return (
+    <div
+      className="relative mt-2 h-2 w-full overflow-hidden rounded-full bg-muted"
+      title={`${day(project.span_start)} → ${day(project.span_end)}，约 ${days} 天`}
+    >
+      {ticks.map((tick) => (
+        <span
+          key={tick}
+          className="absolute inset-y-0 w-px bg-background/60"
+          style={{ left: `${tick}%` }}
+          aria-hidden
+        />
+      ))}
+      <div className={`absolute inset-y-0 rounded-full ${tone}`} style={{ left: `${left}%`, width: `${width}%` }} />
+    </div>
+  );
+}
+
+/** 事项类型决定时间轴上的点色：交付/发布最亮，沟通次之，问题与复盘用警示色。 */
+function toneFor(type?: string | null) {
+  if (!type) return "bg-muted-foreground/40";
+  if (type === "issue_handling" || type === "review") return "bg-warning";
+  if (type === "release" || type === "development" || type === "testing") return "bg-primary";
+  if (type === "communication" || type === "coordination" || type === "management") return "bg-primary/45";
+  return "bg-primary/70";
+}
+
+/**
+ * 时间轴视图：按月分组，月头给出该月条数与相对密度，下面逐条列出。
+ * 目的是「看出哪几个月在密集产出」，表格只负责查具体某一条。
+ */
+function Timeline({ items }: { items: ItemCard[] }) {
+  const groups = useMemo(() => {
+    const map = new Map<string, ItemCard[]>();
+    for (const item of items) {
+      const month = (item.occurred_at ?? "").slice(0, 7) || "未知";
+      const list = map.get(month) ?? [];
+      list.push(item);
+      map.set(month, list);
+    }
+    return [...map.entries()].sort((a, b) => b[0].localeCompare(a[0]));
+  }, [items]);
+
+  if (groups.length === 0) return null;
+
+  return (
+    <div className="space-y-5">
+      {groups.map(([month, list]) => (
+        <section key={month} className="grid gap-2 sm:grid-cols-[132px_1fr]">
+          <div className="sm:sticky sm:top-20 sm:self-start">
+            <div className="num text-sm font-medium">
+              {month === "未知" ? "未知时间" : `${month.slice(0, 4)} 年 ${Number(month.slice(5, 7))} 月`}
+            </div>
+
+          </div>
+          <ol className="relative border-l border-border pl-4">
+            {list.map((item) => (
+              <li key={item.id} className="relative pb-3 last:pb-0">
+                <span className={`absolute -left-[21px] top-2 h-2 w-2 rounded-full ${toneFor(item.item_type)}`} />
+                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                  <span className="num text-2xs text-muted-foreground">{item.occurred_at?.slice(5, 10) ?? "—"}</span>
+                  <span className="text-sm leading-6">{item.title}</span>
+                  {item.is_routine && <Badge variant="muted">例行</Badge>}
+                  {item.is_follow_up_needed && <Badge variant="warning">待跟进</Badge>}
+                </div>
+                <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-2xs text-muted-foreground">
+                  <span>{TYPE_LABEL[item.item_type ?? ""] ?? item.item_type ?? "未分类"}</span>
+                  {item.project_name && (
+                    <>
+                      <span>·</span>
+                      <span>{item.project_name}</span>
+                    </>
+                  )}
+                  {(item.capabilities ?? []).slice(0, 2).map((cap) => (
+                    <span key={cap.name} className="rounded bg-primary-weak px-1.5 py-0.5 text-foreground">
+                      {cap.name}
+                      <span className="num ml-1">
+                        {cap.avg_strength == null ? "—" : cap.avg_strength.toFixed(1)}
+                      </span>
+                    </span>
+                  ))}
+                </div>
+              </li>
+            ))}
+          </ol>
+        </section>
+      ))}
     </div>
   );
 }

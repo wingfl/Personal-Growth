@@ -4,28 +4,39 @@ import {
   LineChart,
   Radar,
   FolderOpen,
-  History,
   LayoutDashboard,
   Menu,
+  Sparkles,
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-const NAV = [
-  { to: "/", label: "首页", icon: LayoutDashboard, end: true },
-  { to: "/archive", label: "成长档案", icon: FolderOpen },
-  { to: "/capabilities", label: "能力画像", icon: Radar },
-  { to: "/market", label: "市场定位", icon: LineChart },
-  { to: "/review", label: "复盘", icon: History },
+type NavItem = { to: string; label: string; icon: typeof LayoutDashboard; end?: boolean };
+
+const NAV: { group: string; items: NavItem[] }[] = [
+  {
+    group: "分析",
+    items: [{ to: "/", label: "分析报告", icon: Sparkles, end: true }],
+  },
+  {
+    group: "数据",
+    items: [
+      { to: "/dashboard", label: "总览", icon: LayoutDashboard },
+      { to: "/archive", label: "成长档案", icon: FolderOpen },
+      { to: "/capabilities", label: "能力画像", icon: Radar },
+      { to: "/market", label: "市场定位", icon: LineChart },
+    ],
+  },
 ];
 
 export const TITLES: Record<string, string> = {
-  "/": "首页",
+  "/": "分析报告",
+  "/dashboard": "总览",
   "/archive": "成长档案",
   "/capabilities": "能力画像",
   "/market": "市场定位",
-  "/review": "复盘",
   "/settings": "设置",
+  "/welcome": "开始",
 };
 
 function SidebarBody({ onNavigate }: { onNavigate?: () => void }) {
@@ -38,32 +49,39 @@ function SidebarBody({ onNavigate }: { onNavigate?: () => void }) {
         </div>
         <div className="leading-tight">
           <div className="text-sm font-semibold">个人成长档案</div>
-          <div className="text-2xs text-muted-foreground">本地 · 只读</div>
+          <div className="text-2xs text-muted-foreground">本地 · 单机</div>
         </div>
       </div>
-      <nav className="flex flex-col gap-0.5">
-        {NAV.map(({ to, label, icon: Icon, end }) => {
-          const active = end ? location.pathname === to : location.pathname.startsWith(to);
-          return (
-            <NavLink
-              key={to}
-              to={to}
-              onClick={onNavigate}
-              className={cn(
-                "flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
-                active && "bg-primary-weak font-medium text-primary hover:bg-primary-weak hover:text-primary",
-              )}
-            >
-              <Icon className="h-4 w-4" aria-hidden />
-              {label}
-            </NavLink>
-          );
-        })}
+      <nav className="flex flex-col gap-4">
+        {NAV.map(({ group, items }) => (
+          <div key={group}>
+            <div className="mb-1 px-2.5 text-2xs uppercase tracking-wide text-muted-foreground/70">{group}</div>
+            <div className="flex flex-col gap-0.5">
+              {items.map(({ to, label, icon: Icon, end }) => {
+                const active = end ? location.pathname === to : location.pathname.startsWith(to);
+                return (
+                  <NavLink
+                    key={to}
+                    to={to}
+                    onClick={onNavigate}
+                    className={cn(
+                      "flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
+                      active && "bg-primary-weak font-medium text-primary hover:bg-primary-weak hover:text-primary",
+                    )}
+                  >
+                    <Icon className="h-4 w-4" aria-hidden />
+                    {label}
+                  </NavLink>
+                );
+              })}
+            </div>
+          </div>
+        ))}
       </nav>
       <div className="mt-auto px-2 text-2xs leading-5 text-muted-foreground">
         数据来自本地 SQLite
         <br />
-        写操作请用命令行
+        写操作在设置页
       </div>
     </>
   );

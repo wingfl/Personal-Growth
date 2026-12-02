@@ -1,11 +1,15 @@
 # 个人成长系统 UI/UX 设计方案（V0.1 · 待确认）
 
-> 本文是**方案**，不含实现。确认后再按第 9 节的节奏落地。
+> 本文是**方案**。首版（P0/P1 与 P2 的一部分）已按第 9 节落地：`web/` + `app/web.py`，页面、API 清单与本表的差异见 [模块与接口.md](模块与接口.md) §2.15；
+> 本文保留为设计意图与取舍的记录，**接口与页面以实现为准**。
 > 编写时间：2026-11-27。依据：当前仓库 `D:\deepseek-workspace\个人成长` 的真实代码与数据。
 
 ---
 
 ## 0 结论摘要（先看这五条）
+
+> **下面五条是 2026-11-27 写方案时的判断**，界面已于同期落地并经 WP7 补上首次向导。
+> 现在的接口与页面以 `docs/模块与接口.md` §2.15 为准；本节保留原判断，不改写成「事后正确」。
 
 1. **当前系统没有任何界面**：产品形态是单机 CLI + SQLite（`app/cli.py` 1300 余行），没有 HTML/CSS/JS，
    没有前端构建链，也没有页面。所以这次的活不是「美化现有页面」，而是**从零建一层本地 Web 界面**。
@@ -29,7 +33,7 @@
 | --- | --- |
 | 形态 | 单机 CLI，`python -m app.cli <命令>`，SQLite 单文件库 |
 | 产品代码 | `app/` 12 个模块，**零第三方依赖**（`tools/check_all.py` 第 5 步强制） |
-| 数据 | 50 实体 / 1024 字段 / 57 枚举；`schema/schema.sql` 50 表 228 索引 |
+| 数据 | 51 实体 / 1046 字段 / 58 枚举；`schema/schema.sql` 51 表 234 索引 |
 | 数据量（2026-11-27） | 资料 37 篇、片段 2559、事项约 300、项目 30、系统 3、来源关联 100+ |
 | 分析类数据 | `growth_snapshot`、`growth_stage`、`capability*`、`personal_trait`、`achievement_case` 均为 **0** |
 | 前端 | **不存在**：无 `*.html`、无 `*.css`、无 `package.json`、无构建脚本 |
@@ -140,7 +144,6 @@
 ├─ 市场定位        /market            岗位样本的薪资分位与差距（需先采集并入库）
 ├─ 能力画像        /capabilities      能力词典、证据、按月变化
 ├─ 目标管理        /goals             项目目标 + 本周承诺 + 逾期
-├─ 复盘            /review            周报月报、待审建议
 └─ 设置            /settings          备份、日志、模型与闸门状态
 ```
 
@@ -206,13 +209,6 @@
 
 「目标」与「建议」的区别在页面底部单独说明，避免用户以为系统替他定了目标。
 
-### 5.5 复盘（/review）
-
-- 左：资料列表（周报/月报），显示期间、片段数、提取状态（未提取/成功/失败）、建议数。
-- 右：选中的资料详情——原始片段（可折叠）+ 本次提取出的建议分组（新项目/新事项/补来源）。
-- 待审队列：一屏一条建议，键盘 `J/K` 切换、`Enter` 确认、`X` 拒绝（P2 开放写操作时）。
-- 顶部「本周复盘草稿」按钮：P2 之后接第 8 步的材料生成，本期置灰并说明原因。
-
 ### 5.6 设置（/settings）
 
 - 数据：库路径、大小、各表计数、最近备份（时间/大小/校验结果）。
@@ -266,14 +262,14 @@ python -m app.web --db data/growth.db --port 8765
 ```
 
 - 只监听 `127.0.0.1`，单用户本地使用，不做登录。
-- API 全部是只读 GET；写操作（确认/拒绝建议）仍在 CLI，P2 再评估。
+- 读接口全部是 GET；写接口只有场景、模型服务、agent 投稿、连接 agent 四类（同源校验，投稿只落 `pending` 建议）。确认/拒绝建议仍在 CLI。
 - Python 侧仍零第三方依赖：`app/web.py` 用 `ThreadingHTTPServer` + `json` 提供 API，
   并托管 `web/dist`；未命中的路径回退 `index.html`（SPA 路由）。
 
 ### 8.2 目录
 
 ```
-app/web.py                  # 只读 JSON API + 静态托管（标准库）
+app/web.py                  # JSON API + 静态托管（标准库）
 web/
 ├─ package.json             # react 18 / vite 5 / tailwind 3 / echarts 5 / radix
 ├─ vite.config.ts           # 别名 @、开发代理 /api → 127.0.0.1:8765
@@ -286,12 +282,12 @@ web/
    ├─ components/ui/        # button / card / badge / input / states / stat-card
    ├─ components/charts/    # EChart.tsx（按需注册 line/bar/heatmap）
    ├─ components/layout/    # Sidebar（桌面）+ MobileNav（窄屏抽屉）+ Topbar
-   └─ pages/                # Home / Archive / Insights / Goals / Review / Settings
+   └─ pages/                # Onboarding（/welcome） / Report / Home / Archive / Capabilities / Market / Review / Settings
 ```
 
 `web/node_modules`、`web/dist` 不进版本库（.gitignore）；没有 dist 时 API 仍可用，页面提示需要构建。
 
-### 8.3 API（只读）
+### 8.3 API（读 + 少量同源写）
 
 | 路径 | 返回 |
 | --- | --- |
@@ -309,8 +305,16 @@ web/
 | `GET /api/profile` | 身份与角色（`user_profile.current_title` 等） |
 | `GET /api/capabilities` | 能力词典、覆盖/证据/强度汇总、按分类聚合、近 8 个月变化 |
 | `GET /api/capabilities/{id}` | 单个能力的证据明细 |
+| `GET /api/report` | 分析报告五块结论（`?persist=1` 落快照） |
+| `GET /api/diagnose` | 版本、路径、配置、密钥后端、模型与库状态、agent 探测 |
+| `GET /api/role-templates` / `GET /api/role-templates/{name}` | 岗位模板清单 / 单模板 |
+| `GET /api/agent-link` | agent 探测 + 连接片段（`?agent=` 只回那一段） |
+| `POST /api/items/propose` | agent 投稿候选 → `change_proposal(status=pending)` |
+| `POST /api/documents/import` | agent 导入资料（路径或正文） |
+| `POST /api/role-template/generate` / `check` | 起草岗位模板草稿 / 三道体检 |
+| `POST /api/agent-link` | 写入 agent 的 MCP 配置（写前备份，`dry_run` 只回片段） |
 
-服务端只做查询与聚合，字段名与 `schema/model.json` 一致。
+服务端只做查询与聚合（写接口见上表后 5 行），字段名与 `schema/model.json` 一致。
 
 ### 8.4 与现有工程约束的衔接
 
@@ -333,7 +337,7 @@ web/
 | --- | --- | --- |
 | **P0**（约 1–2 天） | 设计 token + 页面壳（侧栏/顶栏）+ 首页 + 档案列表/详情 + 空态组件 + `/api/summary`、`/api/items`、`/api/projects` | 144 条用例仍全绿；首页数字与 `overview` 一致；窄屏 1024/768 不横向滚动 |
 | **P1**（约 1–2 天） | 分析页（趋势/构成/热力图/项目进度）+ 目标页 + 复盘列表 | 每张图有数据条数与更新时间；`capability` 等空数据页显示空态而非空图 |
-| **P2**（待定） | 审核写操作（token 校验）、导出 PNG、暗色模式、键盘流 | 写操作有审计留痕；越权请求被拒 |
+| **P2**（部分完成） | token 校验 + 同源写接口 ✅、暗色模式 ✅、审核写操作 ⬜（仍走 CLI）、导出 PNG ⬜、键盘流 ⬜ | 写接口已有 `Handler._write` 同源校验与审计 |
 | **P3**（待定） | 目标实体、能力雷达与阶段对比（依赖第 5–7 步数据） | 数据齐了再上，绝不先造假数据 |
 
 ---
@@ -343,7 +347,7 @@ web/
 1. **技术路线**：采用 **React + Vite + shadcn/ui 风格组件**，不用无构建原生方案；
    ECharts 按需注册（line / bar / heatmap），打包后约 816KB（gzip 271KB）。
 2. **范围**：P0 与 P1 一起做（首页、成长档案、数据分析、成长目标、复盘、设置）。
-3. **只读**：首期所有写操作留在 CLI；服务端只有 GET，不存在越权写入口。
+3. **界面不写档案事实**：写接口限场景、模型服务、agent 投稿、连接 agent，全部同源校验；档案事实仍由用户在 CLI 确认。
 4. **目标**：不新增 `goal` 实体。成长目标页 = 系统按真实数据算出的「下一步该补什么」
    （缺工作领域、单条记录项目、能力词典未建），明确标注 `persisted: false`。
    若之后需要可量化、可跟踪的目标，再单独评审新增 `growth_goal` 实体。
@@ -362,7 +366,6 @@ web/
 | 市场定位 | 岗位样本数、各方向薪资 P25–P75 与中位、我的月薪标记、高频标签；无样本时给采集命令 | `/api/market` |
 | 能力画像 | 覆盖/证据/平均强度三张统计卡、雷达、分类能力卡（五点强度 + 最近原文）；空态给标注命令 | `/api/capabilities`、`/api/capabilities/{id}` |
 | 成长目标 | 真实目标卡（状态/类型/达成标准/剩余天数/进度条）+ 系统建议 + 目标与建议区别说明 | `/api/goals` |
-| 复盘 | 待处理建议、资料提取状态、CLI 命令说明 | `/api/proposals`、`/api/documents` |
 | 设置 | 库路径、记录数、常用命令 | `/api/health` |
 
 交互与边界：

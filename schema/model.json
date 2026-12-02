@@ -1537,6 +1537,11 @@
           "dictionary_build",
           "能力词典构建",
           "从资料提出新能力词条并归并同义项"
+        ],
+        [
+          "role_template",
+          "岗位模板生成",
+          "按岗位标签起草身份边界、活动、能力锚点与评分口径"
         ]
       ]
     },
@@ -2020,6 +2025,36 @@
         ]
       ]
     },
+    "employment_type": {
+      "l": "任职类型",
+      "v": [
+        [
+          "full_time",
+          "全职",
+          "正式雇佣"
+        ],
+        [
+          "intern",
+          "实习",
+          "在校或转正前实习"
+        ],
+        [
+          "part_time",
+          "兼职",
+          "非全职雇佣"
+        ],
+        [
+          "outsource",
+          "外包/驻场",
+          "第三方派驻"
+        ],
+        [
+          "freelance",
+          "自由职业",
+          "项目制合作"
+        ]
+      ]
+    },
     "entity_type": {
       "l": "实体类型（多态引用目标，由实体清单自动生成）",
       "v": [
@@ -2031,6 +2066,11 @@
         [
           "target_role",
           "目标岗位",
+          "00_base"
+        ],
+        [
+          "work_history",
+          "工作经历",
           "00_base"
         ],
         [
@@ -2660,6 +2700,251 @@
           "l": "说明",
           "t": "text",
           "d": "为什么关注这个方向、期望的转变。"
+        },
+        {
+          "n": "origin",
+          "l": "数据来源",
+          "t": "enum",
+          "e": "origin",
+          "req": true,
+          "d": "区分用户主动录入与 AI 推断，是事实/推断区分的载体"
+        },
+        {
+          "n": "created_at",
+          "l": "创建时间",
+          "t": "datetime",
+          "req": true,
+          "d": "记录首次写入时间（UTC）"
+        },
+        {
+          "n": "updated_at",
+          "l": "更新时间",
+          "t": "datetime",
+          "req": true,
+          "d": "最后一次正式变更时间，同步冲突判定依据"
+        },
+        {
+          "n": "revision",
+          "l": "版本号",
+          "t": "integer",
+          "req": true,
+          "def": "1",
+          "d": "每次正式变更 +1；材料与档案的版本回溯依据"
+        },
+        {
+          "n": "deleted_at",
+          "l": "删除时间",
+          "t": "datetime",
+          "d": "软删除标记；非空即视为已删除，历史保留在 audit_log"
+        }
+      ]
+    },
+    {
+      "id": "work_history",
+      "layer": "00_base",
+      "name": "工作经历",
+      "priority": "P0",
+      "flags": [
+        "origin"
+      ],
+      "purpose": "按时间段记录任职经历（公司、职位、薪资、做了什么）。当前一段是分析的主语境，历史段只作背景补充，避免用旧岗位的视角解读今天。",
+      "fields": [
+        {
+          "n": "company",
+          "l": "公司",
+          "t": "string",
+          "req": true,
+          "idx": true,
+          "d": "当时的雇主名称"
+        },
+        {
+          "n": "title",
+          "l": "职位",
+          "t": "string",
+          "req": true,
+          "idx": true,
+          "d": "当时的职位名称，可与目标岗位不同"
+        },
+        {
+          "n": "department",
+          "l": "部门",
+          "t": "string",
+          "d": "所在部门或团队"
+        },
+        {
+          "n": "employment_type",
+          "l": "任职类型",
+          "t": "enum",
+          "e": "employment_type",
+          "def": "full_time",
+          "d": "全职/实习/兼职/外包"
+        },
+        {
+          "n": "city",
+          "l": "城市",
+          "t": "string",
+          "d": "工作所在城市"
+        },
+        {
+          "n": "start_date",
+          "l": "开始时间",
+          "t": "date",
+          "req": true,
+          "idx": true,
+          "d": "入职时间；只精确到月时按当月首日存"
+        },
+        {
+          "n": "end_date",
+          "l": "结束时间",
+          "t": "date",
+          "d": "离职时间；为空表示至今"
+        },
+        {
+          "n": "is_current",
+          "l": "当前任职",
+          "t": "boolean",
+          "def": "false",
+          "idx": true,
+          "d": "为真时 end_date 必须为空，且全库至多一条"
+        },
+        {
+          "n": "salary",
+          "l": "月薪",
+          "t": "integer",
+          "d": "当时月薪，用于薪资成长曲线；不确定就留空"
+        },
+        {
+          "n": "salary_months",
+          "l": "薪资月数",
+          "t": "integer",
+          "def": "12",
+          "d": "12/13/14 薪，折算年包用"
+        },
+        {
+          "n": "summary",
+          "l": "做了什么",
+          "t": "longtext",
+          "d": "职责与产出，用你自己的话写；分析时作为背景"
+        },
+        {
+          "n": "achievements",
+          "l": "主要成果",
+          "t": "longtext",
+          "d": "可量化的结果，如留存、营收、效率提升"
+        },
+        {
+          "n": "sort_order",
+          "l": "排序",
+          "t": "integer",
+          "def": "0",
+          "d": "展示顺序，当前任职排最前"
+        }
+      ],
+      "rules": [
+        "`is_current = true` 时 `end_date` 必须为空；同一份档案至多一条当前任职。",
+        "`end_date` 早于 `start_date` 时校验失败。",
+        "历史段只作背景：分析中当前任职的权重高于历史段，不合并成一段连续经历。"
+      ],
+      "notes": [
+        "每段代表一次任职；升职不换公司也要新起一段，才能看出职责与薪资变化。"
+      ],
+      "full_fields": [
+        {
+          "n": "id",
+          "l": "主键",
+          "t": "uuid",
+          "req": true,
+          "d": "UUIDv7；客户端可离线生成，按时间有序"
+        },
+        {
+          "n": "company",
+          "l": "公司",
+          "t": "string",
+          "d": "当时的雇主名称",
+          "req": true,
+          "idx": true
+        },
+        {
+          "n": "title",
+          "l": "职位",
+          "t": "string",
+          "d": "当时的职位名称，可与目标岗位不同",
+          "req": true,
+          "idx": true
+        },
+        {
+          "n": "department",
+          "l": "部门",
+          "t": "string",
+          "d": "所在部门或团队"
+        },
+        {
+          "n": "employment_type",
+          "l": "任职类型",
+          "t": "enum",
+          "d": "全职/实习/兼职/外包",
+          "e": "employment_type",
+          "def": "full_time"
+        },
+        {
+          "n": "city",
+          "l": "城市",
+          "t": "string",
+          "d": "工作所在城市"
+        },
+        {
+          "n": "start_date",
+          "l": "开始时间",
+          "t": "date",
+          "d": "入职时间；只精确到月时按当月首日存",
+          "req": true,
+          "idx": true
+        },
+        {
+          "n": "end_date",
+          "l": "结束时间",
+          "t": "date",
+          "d": "离职时间；为空表示至今"
+        },
+        {
+          "n": "is_current",
+          "l": "当前任职",
+          "t": "boolean",
+          "d": "为真时 end_date 必须为空，且全库至多一条",
+          "def": "false",
+          "idx": true
+        },
+        {
+          "n": "salary",
+          "l": "月薪",
+          "t": "integer",
+          "d": "当时月薪，用于薪资成长曲线；不确定就留空"
+        },
+        {
+          "n": "salary_months",
+          "l": "薪资月数",
+          "t": "integer",
+          "d": "12/13/14 薪，折算年包用",
+          "def": "12"
+        },
+        {
+          "n": "summary",
+          "l": "做了什么",
+          "t": "longtext",
+          "d": "职责与产出，用你自己的话写；分析时作为背景"
+        },
+        {
+          "n": "achievements",
+          "l": "主要成果",
+          "t": "longtext",
+          "d": "可量化的结果，如留存、营收、效率提升"
+        },
+        {
+          "n": "sort_order",
+          "l": "排序",
+          "t": "integer",
+          "d": "展示顺序，当前任职排最前",
+          "def": "0"
         },
         {
           "n": "origin",
@@ -13240,6 +13525,13 @@
           "d": "确认写入正式档案的时间"
         },
         {
+          "n": "idempotency_key",
+          "l": "幂等键",
+          "t": "string",
+          "idx": true,
+          "d": "调用方给的去重键；未给则由候选内容哈希生成，同键重复提交只建一条建议"
+        },
+        {
           "n": "priority",
           "l": "建议优先级",
           "t": "integer",
@@ -13393,6 +13685,13 @@
           "l": "写入时间",
           "t": "datetime",
           "d": "确认写入正式档案的时间"
+        },
+        {
+          "n": "idempotency_key",
+          "l": "幂等键",
+          "t": "string",
+          "d": "调用方给的去重键；未给则由候选内容哈希生成，同键重复提交只建一条建议",
+          "idx": true
         },
         {
           "n": "priority",
@@ -16191,9 +16490,9 @@
     }
   ],
   "stats": {
-    "entities": 50,
-    "enums": 57,
-    "fields": 1026,
+    "entities": 51,
+    "enums": 58,
+    "fields": 1046,
     "relations": 71,
     "coverage": 69
   }

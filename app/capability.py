@@ -12,14 +12,74 @@
 """
 import json
 import re
+import time
 
 from .extract import ExtractError, parse_json_reply, render_prompt
 from .ids import now_iso, uuid7
 from .roles import INFERRED_STRENGTH, chain_text, implied_stages, pick_capability, role_of
-from .llm import LLMClient
+from .llm import LLMClient, LLMError
+
+
+def _accumulate_usage(total, reply):
+    """把一次回复的用量累加进作业级账本（字段口径同 Reply.usage_summary）。"""
+    summary = reply.usage_summary() if hasattr(reply, "usage_summary") else {}
+    for key in ("input", "output", "total"):
+        value = summary.get(key)
+        if isinstance(value, int):
+            total[key] = total.get(key, 0) + value
+    for key in ("cached_input", "reasoning_output"):
+        value = summary.get(key)
+        if isinstance(value, int):
+            total[key] = total.get(key, 0) + value
+    return total
 
 FRAMEWORK = "产品经理能力框架（自建 v1）"
 LEVEL_SCALE = "1 参与｜2 独立完成常规｜3 独立负责复杂｜4 定标准/带人｜5 定义方向并被外部验证"
+
+# 5 级的短标签：与岗位模板的级别名一致（app/role_template.py LEVEL_NAMES）。
+# 标注时模型可以只给级别词，代码按这张表换算成 1–5 的强度。
+LEVEL_NAMES = ("参与", "独立常规", "独立复杂", "定标准", "定义方向")
+LEVEL_WORDS = {
+    "参与": 1,
+    "独立常规": 2,
+    "独立复杂": 3,
+    "定标准": 4,
+    "定义方向": 5,
+    # 旧口径（内建框架与 v1 提示词里用过），保证历史输出仍能解析
+    "1": 1, "2": 2, "3": 3, "4": 4, "5": 5,
+    "独立完成常规": 2,
+    "独立负责复杂": 3,
+    "定标准/带人": 4,
+    "定义方向并被外部验证": 5,
+}
+
+
+def strength_of_level(value, level_names=None):
+    """把级别词（或数字）换算成 1–5 的强度；认不出返回 None。
+
+    先按模板给的级别名精确匹配，再按内建词表，最后做包含匹配——
+    模型偶尔会写「独立复杂（三级）」这种带括号的口径。
+    """
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if 1 <= value <= 5 else None
+    text = str(value or "").strip()
+    if not text:
+        return None
+    if text.isdigit():
+        number = int(text)
+        return number if 1 <= number <= 5 else None
+    names = list(level_names or LEVEL_NAMES)
+    if text in names:
+        return names.index(text) + 1
+    if text in LEVEL_WORDS:
+        return LEVEL_WORDS[text]
+    for index, name in enumerate(names, start=1):
+        if name and (name in text or text in name):
+            return index
+    return None
+
 
 # 分类 code → (名称, 描述)
 CATEGORIES = [
@@ -276,22 +336,107 @@ def infer_chain(store, role=None, limit=None, dry_run=False):
 
 
 class CapabilityMapper:
-    """把已确认的工作事项映射成能力证据建议（不直接写正式证据）。"""
+    """把已确认的工作事项映射成能力证据建议（不直接写正式证据）。
 
-    def __init__(self, store, llm=None):
+    标注口径来自岗位模板（`roles/<岗位>.json`）：能力项、5 级锚点与反例都
+    从模板读，不再写死在提示词里。没有模板时退回内建框架的词表，行为与
+    v1 一致（不影响老库）。
+    """
+
+    def __init__(self, store, llm=None, template_name=None):
         self.store = store
         self.llm = llm or LLMClient()
+        self.template_name = template_name
 
     def template(self):
-        row = self.store.find_one("prompt_template", job_type="capability_evidence", version=1)
-        if not row:
+        """取当前启用的标注提示词：有 v2 用 v2，否则退回最新一版。"""
+        rows = self.store.list("prompt_template",
+                               {"job_type": "capability_evidence", "is_active": 1},
+                               limit=20, order_by="version DESC")
+        if not rows:
             raise CapabilityError("提示词模板缺失：先运行 python -m app.cli ai seed")
-        return row
+        return rows[0]
 
-    def _items(self, limit=None):
+    def role_template(self):
+        """取岗位模板；找不到返回 None（不是错误，退回内建词表）。"""
+        from . import role_template as role_template_module
+
+        name = self.template_name
+        if not name:
+            try:
+                from .roles import role_of
+                name = role_of(self.store)
+            except Exception:
+                name = None
+        if not name:
+            return None
+        return role_template_module.match(name)
+
+    def _role_template_text(self, template):
+        """把模板压成提示词里的一段文字：身份边界 + 活动 + 每项能力的 5 级锚点。"""
+        from .role_template import LEVEL_NAMES as TEMPLATE_LEVELS
+
+        if not template:
+            return "（没有岗位模板，按内建能力框架的通用口径标注）"
+        lines = ["岗位：%s（%s）" % (template.get("tag") or "", template.get("version") or "未标版本")]
+        identity = template.get("identity") or {}
+        responsible = identity.get("responsible_for") or []
+        not_responsible = identity.get("not_responsible_for") or []
+        if responsible:
+            lines.append("负责：" + "；".join(str(x)[:40] for x in responsible[:6]))
+        if not_responsible:
+            lines.append("不负责：" + "；".join(str(x)[:40] for x in not_responsible[:6]))
+        activities = template.get("activities") or []
+        if activities:
+            lines.append("主要活动：" + "；".join(
+                "%s（产出：%s）" % ((item.get("name") or "")[:20],
+                                  "、".join(str(o)[:16] for o in (item.get("outputs") or [])[:3]))
+                for item in activities[:8]))
+        blocks = []
+        for item in template.get("competencies") or []:
+            levels = []
+            for row in item.get("levels") or []:
+                number = row.get("level")
+                name = TEMPLATE_LEVELS[number - 1] if isinstance(number, int) and 1 <= number <= 5 else ""
+                anchor = (row.get("anchor") or "").strip()
+                counter = (row.get("counter_example") or "").strip()
+                if not anchor:
+                    continue
+                piece = "  L%s %s：%s" % (number, name, anchor[:70])
+                if counter:
+                    piece += "（反例：%s）" % counter[:40]
+                levels.append(piece)
+            if levels:
+                blocks.append("%s %s：\n%s" % (item.get("code"), item.get("name"),
+                                               "\n".join(levels)))
+        if blocks:
+            lines.append("能力项与 5 级锚点：")
+            lines.extend(blocks)
+        return "\n".join(lines)
+
+    def remap_preview(self, limit=None):
+        """重标前的影响面：不调模型，只数会动到多少条证据。"""
+        role_template = self.role_template()
+        codes = None
+        if role_template:
+            declared = [item.get("code") for item in (role_template.get("competencies") or [])
+                        if item.get("code")]
+            if declared:
+                codes = set(declared)
+        items = self._remap_items(limit)
+        index = self._evidence_index()
+        affected = sum(len(index.get(item["id"]) or {}) for item in items)
+        return {"items": len(items), "evidence": affected,
+                "template": (role_template or {}).get("tag"),
+                "codes": sorted(codes) if codes else None}
+
+    def _items(self, limit=None, remap=False):
         done = self.store.query(
             "SELECT DISTINCT target_id FROM capability_evidence WHERE deleted_at IS NULL")
         done_ids = {row["target_id"] for row in done}
+        if remap:
+            # remap：重跑已有证据的事项，用新模板重新判断强度
+            return self._remap_items(limit)
         # 已经生成过、还没确认的建议也跳过，避免重跑时同一事项被标注两次
         pending = self.store.query(
             "SELECT proposed_payload FROM change_proposal "
@@ -319,10 +464,44 @@ class CapabilityMapper:
             items = items[:limit]
         return items
 
-    def _capability_lines(self):
+    def _remap_items(self, limit=None):
+        """remap 用的候选：已经确认过证据的事项，带上现有证据，便于逐条重判。"""
+        rows = self.store.query(
+            """
+            SELECT DISTINCT i.id, i.title, i.content, i.item_type, i.occurred_at, i.project_id,
+                   p.name AS project_name
+              FROM work_item i
+              LEFT JOIN project p ON p.id = i.project_id
+              JOIN capability_evidence e ON e.target_id = i.id AND e.deleted_at IS NULL
+             WHERE i.deleted_at IS NULL
+             ORDER BY i.occurred_at ASC, i.created_at ASC
+            """
+        )
+        items = [dict(row) for row in rows]
+        if limit:
+            items = items[:limit]
+        return items
+
+    def _evidence_index(self):
+        """{事项 id: {能力 code: 证据 id}}，remap 时判断该改哪一条。"""
+        caps = {row["id"]: row["code"] for row in self.store.list("capability", limit=500)}
+        index = {}
+        for row in self.store.list("capability_evidence", limit=5000):
+            code = caps.get(row.get("capability_id"))
+            if not code:
+                continue
+            index.setdefault(row.get("target_id"), {})[code] = row["id"]
+        return index
+
+    def _capability_lines(self, codes=None):
         rows = capabilities(self.store)
         if not rows:
             raise CapabilityError("能力词典为空：先运行 python -m app.cli capability seed")
+        if codes:
+            rows = [row for row in rows if row["code"] in codes]
+            if not rows:
+                raise CapabilityError("岗位模板里的能力项在本机能力词典里都找不到："
+                                      "先跑 python -m app.cli capability seed")
         return "\n".join(
             "%s | %s | %s | %s" % (row["code"], row["name"], row["definition"], row["typical_behavior"])
             for row in rows
@@ -338,27 +517,46 @@ class CapabilityMapper:
                 item.get("project_name") or "—", item.get("title") or "", content))
         return "\n".join(lines)
 
-    def run(self, limit=None, batch_size=25, dry_run=False, temperature=None, max_tokens=None):
+    def run(self, limit=None, batch_size=40, dry_run=False, temperature=None, max_tokens=None,
+            remap=False):
         template = self.template()
-        items = self._items(limit)
-        capability_text, by_code = self._capability_lines()
+        role_template = self.role_template()
+        items = self._items(limit, remap=remap)
+        codes = None
+        if role_template:
+            declared = [item.get("code") for item in (role_template.get("competencies") or [])
+                        if item.get("code")]
+            if declared:
+                codes = set(declared)
+        capability_text, by_code = self._capability_lines(codes)
+        template_text = self._role_template_text(role_template)
+        level_names = LEVEL_NAMES
+        evidence_index = self._evidence_index() if remap else {}
+        scope = {
+            "capabilities": capability_text,
+            "items": self._item_lines(items[:batch_size]),
+            "role_template": template_text,
+            "level_scale": "｜".join(LEVEL_NAMES),
+        }
         if not items:
             return {"items": 0, "proposals": 0, "message": "没有待标注的事项"}
         if dry_run:
-            first = items[:batch_size]
             messages = [
                 {"role": "system", "content": template["system_prompt"]},
                 {"role": "user", "content": render_prompt(
-                    template["user_prompt_template"],
-                    {"capabilities": capability_text, "items": self._item_lines(first)})},
+                    template["user_prompt_template"], scope)},
             ]
-            return {"dry_run": True, "items": len(items), "messages": messages}
+            return {"dry_run": True, "items": len(items), "remap": bool(remap),
+                    "template": (role_template or {}).get("tag"),
+                    "messages": messages}
 
         batch_id = uuid7()
         job_id = self.store.insert("ai_job", {
             "job_type": "capability_evidence",
             "trigger_type": "manual",
-            "input_scope": json.dumps({"batch_id": batch_id, "item_ids": [i["id"] for i in items]},
+            "input_scope": json.dumps({"batch_id": batch_id, "remap": bool(remap),
+                                       "role_template": (role_template or {}).get("code"),
+                                       "item_ids": [i["id"] for i in items]},
                                       ensure_ascii=False),
             "model_provider": self.llm.config.provider,
             "model_name": self.llm.config.model,
@@ -370,19 +568,33 @@ class CapabilityMapper:
         self.store.commit()
 
         made, skipped, calls = 0, 0, []
+        started = time.time()
+        usage = {"input": 0, "output": 0, "total": 0, "cached_input": 0, "reasoning_output": 0}
         try:
             for start in range(0, len(items), batch_size):
                 chunk = items[start:start + batch_size]
+                scope["items"] = self._item_lines(chunk)
                 messages = [
                     {"role": "system", "content": template["system_prompt"]},
                     {"role": "user", "content": render_prompt(
-                        template["user_prompt_template"],
-                        {"capabilities": capability_text, "items": self._item_lines(chunk)})},
+                        template["user_prompt_template"], scope)},
                 ]
                 reply = self._chat(messages, temperature, max_tokens)
-                data = parse_json_reply(reply.text)
+                try:
+                    data = parse_json_reply(reply.text)
+                except LLMError as exc:
+                    # 批变大后更容易被 length 截断：预算翻倍重试一次（与 extract 一致）
+                    if exc.code != "parse_failed" or reply.finish_reason != "length":
+                        raise
+                    budget = min((max_tokens or self.llm.config.max_tokens) * 2, 65536)
+                    reply = self._chat(messages, temperature, budget,
+                                       feature="capability_map_retry")
+                    data = parse_json_reply(reply.text)
+                _accumulate_usage(usage, reply)
                 calls.append({"batch": start // batch_size + 1, "items": len(chunk)})
-                created, bad = self._proposals(job_id, batch_id, data, chunk, by_code)
+                created, bad = self._proposals(job_id, batch_id, data, chunk, by_code,
+                                               evidence_index=evidence_index,
+                                               level_names=level_names)
                 made += created
                 skipped += bad
                 # 每批提交一次：网关偶发 503 时已完成的部分不会丢
@@ -390,32 +602,35 @@ class CapabilityMapper:
             self.store.update("ai_job", job_id, {
                 "status": "succeeded",
                 "finished_at": now_iso(),
-                "result_summary": "标注 %d 条事项，生成 %d 条证据建议，跳过 %d 条不合格输出"
-                                  % (len(items), made, skipped),
+                "duration_ms": int((time.time() - started) * 1000),
+                "token_usage": json.dumps(usage, ensure_ascii=False),
+                "result_summary": "%s %d 条事项，生成 %d 条证据建议，跳过 %d 条不合格输出"
+                                  % ("重标" if remap else "标注", len(items), made, skipped),
             })
             self.store.commit()
         except Exception as exc:  # 失败也要留下 job 记录
             self.store.update("ai_job", job_id, {
                 "status": "failed",
                 "finished_at": now_iso(),
+                "duration_ms": int((time.time() - started) * 1000),
+                "token_usage": json.dumps(usage, ensure_ascii=False),
+                "error_code": getattr(exc, "code", None),
                 "error_message": "%s: %s" % (type(exc).__name__, exc)[:500],
             })
             self.store.commit()
             raise
-        return {"job_id": job_id, "batch_id": batch_id, "items": len(items),
+        return {"job_id": job_id, "batch_id": batch_id, "items": len(items), "remap": bool(remap),
+                "template": (role_template or {}).get("tag"),
                 "proposals": made, "skipped": skipped, "calls": calls}
 
-    def _chat(self, messages, temperature, max_tokens, attempts=4):
+    def _chat(self, messages, temperature, max_tokens, attempts=4, feature="capability_map"):
         """网关偶发 503/超时时重试；4xx 校验类错误直接抛出。"""
-        import time
-
-        from .llm import LLMError
-
         delay = 5
         for attempt in range(1, attempts + 1):
             try:
                 return self.llm.chat(messages, temperature=temperature,
-                                     max_tokens=max_tokens, json_object=True)
+                                     max_tokens=max_tokens, json_object=True,
+                                     feature=feature)
             except LLMError as exc:
                 text = str(exc)
                 transient = ("503" in text or "502" in text or "overloaded" in text
@@ -426,7 +641,8 @@ class CapabilityMapper:
                 delay *= 2
         raise AssertionError("unreachable")
 
-    def _proposals(self, job_id, batch_id, data, chunk, by_code):
+    def _proposals(self, job_id, batch_id, data, chunk, by_code, evidence_index=None,
+                   level_names=None):
         by_id = {item["id"]: item for item in chunk}
         rows = data.get("evidence") if isinstance(data, dict) else None
         if not isinstance(rows, list):
@@ -442,8 +658,10 @@ class CapabilityMapper:
             if item["id"] in seen:
                 bad += 1
                 continue
-            strength = row.get("strength")
-            if not isinstance(strength, int) or not 1 <= strength <= 5:
+            strength = strength_of_level(row.get("strength"), level_names)
+            if strength is None:
+                strength = strength_of_level(row.get("level"), level_names)
+            if strength is None:
                 bad += 1
                 continue
             if row.get("evidence_type") not in EVIDENCE_TYPES:
@@ -459,24 +677,29 @@ class CapabilityMapper:
                 bad += 1
                 continue
             seen.add(item["id"])
+            existing = (evidence_index or {}).get(item["id"], {}).get(capability["code"])
+            payload = {
+                "capability_id": capability["id"],
+                "evidence_type": row["evidence_type"],
+                "target_type": "work_item",
+                "target_id": item["id"],
+                "statement": statement[:200],
+                "occurred_at": item.get("occurred_at"),
+                "strength": strength,
+                "strength_basis": quote,
+                "aspect_focus": capability["name"],
+                "is_fact": 1,
+            }
             self.store.insert("change_proposal", {
                 "job_id": job_id,
                 "batch_id": batch_id,
-                "change_type": "create",
+                "change_type": "update" if existing else "create",
                 "target_entity_type": "capability_evidence",
-                "proposed_payload": json.dumps({
-                    "capability_id": capability["id"],
-                    "evidence_type": row["evidence_type"],
-                    "target_type": "work_item",
-                    "target_id": item["id"],
-                    "statement": statement[:200],
-                    "occurred_at": item.get("occurred_at"),
-                    "strength": strength,
-                    "strength_basis": quote,
-                    "aspect_focus": capability["name"],
-                    "is_fact": 1,
-                }, ensure_ascii=False),
-                "diff_summary": "新增能力证据：%s · %s" % (capability["name"], item.get("title") or ""),
+                "target_entity_id": existing,
+                "proposed_payload": json.dumps(payload, ensure_ascii=False),
+                "diff_summary": "%s能力证据：%s · %s"
+                                % ("调整" if existing else "新增", capability["name"],
+                                   item.get("title") or ""),
                 "reason": "AI 依据事项原文标注（%s）" % capability["code"],
                 "status": "pending",
                 "priority": 3,

@@ -1,13 +1,14 @@
 {
   "name": "growth-ui",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0",
   "type": "module",
   "description": "个人成长档案本地界面（只读）：React + Vite + shadcn 风格组件 + ECharts",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "check:charts": "node scripts/check-charts.mjs"
   },
   "dependencies": {
     "@radix-ui/react-slot": "^1.1.1",

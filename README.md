@@ -11,10 +11,12 @@
 | 2 | 原始资料存储与来源追溯 | ✅ `app/` 建库、导入与飞书资料同步 |
 | 3 | 项目 / 系统 / 模块 / 事项档案 | ✅ `app/archive.py` 档案服务层 + CLI |
 | 4 | AI 提取、匹配、归并、审核 | ✅ `app/llm.py` + `app/extract.py` + `ai` 命令组 |
-| 界面 | 本地只读 Web UI（P0+P1） | ✅ `app/web.py` + `web/`（React + Vite + ECharts） |
+| 界面 | 本地 Web UI（P0+P1+P2 部分） | ✅ `app/web.py` + `web/`（React + Vite + ECharts）+ 首次向导 |
 | 5 | 能力词典、能力证据与能力画像 | ✅ `app/capability.py` + 「能力画像」页 |
 | 6 前哨 | 就业市场样本与市场定位 | ✅ `collector/` + `app/market.py` + 「市场定位」页 |
-| 6–10 | 特征画像、阶段快照/成长曲线、成果与材料、Agent 接入、备份迁移 | ⬜ 未开始 |
+| 9 | Agent 接入（MCP Server + 一键连接 agent） | ✅ `app/mcp*.py` + `app/agent_link.py` + WP7 向导 |
+| 6–8 | 特征画像、阶段快照/成长曲线、成果与材料 | ⬜ 未开始 |
+| 10 | 备份迁移与安全验证 | ◐ 备份校验与迁移导出已做，安全验证待补 |
 
 ## 目录结构
 
@@ -32,9 +34,13 @@ app/         ids.py 主键与时间、model_meta.py 模型元数据与校验、
              store.py 模型驱动数据访问、importers.py 原始资料导入、
              archive.py 档案服务层（第 3 步）、llm.py 模型接入层、
              feishu.py 飞书只读接入、feishu_import.py 飞书资料同步、
-             extract.py AI 提取与审核（第 4 步）、cli.py 命令行
-tests/       第 1–2 步、第 3 步、第 4 步与飞书同步的自检用例
-web/         本地只读界面：React + Vite + Tailwind + ECharts（构建到 web/dist）
+             extract.py AI 提取与审核（第 4 步）、capability.py 能力证据、
+             role_template.py 岗位模板、config.py/secrets.py 配置与密钥、
+             runtime.py 运行时握手、mcp*.py MCP Server、agent_link.py 连接 agent、
+             analysis.py 分析编排、market.py 市场定位、projects.py 项目介绍、
+             portable.py 导出迁移、pathing.py 路径、backup.py 备份、cli.py 命令行
+tests/       327 条离线用例：第 1–7 步 + 飞书同步 + 运行时/MCP/配置/限流/岗位模板/连接 agent
+web/         本地界面：React + Vite + Tailwind + ECharts（构建到 web/dist）
 样例资料/    演示用的示例资料（内容已标注「示例」）
 data/        growth.db（本地档案库）与 attachments/（原始文件副本）
 ```
@@ -99,12 +105,12 @@ python tools/oneoff/_extract_all.py --only-missing   # 逐篇提取→确认，�
 python -m unittest discover -s tests -v
 python tools/build_model.py        # 改动物模型后重新生成 schema.sql 与文档
 python tools/describe_entity.py project work_item    # 查某个实体的字段与枚举
-bash tools/step3_demo.sh           # 在 data/demo.db 上跑完第 3 步全部录入动作
+bash tools/step3_demo.sh           # 从 demo.pristine.db 重建演示库，跑第 3 步录入 + 第 5 步补齐场景/证据/市场样本并自检五块分析
 bash tools/step4_demo.sh           # 用真实模型跑完第 4 步提取→审核→写档（日志 data/step4.log）
 python tools/migrate_db.py --all   # 模型加了字段后，给已有库补列与索引
 ```
 
-## 本地界面（只读）
+## 本地界面
 
 **一键启动**：双击根目录的 `启动个人成长档案.cmd`（缺依赖会自动 `npm install`/构建，端口被占用会顺延，
 关闭窗口即停止服务）。该脚本用 **GBK 编码**保存——中文 Windows 的 cmd 按本地代码页读取批处理，
@@ -116,13 +122,13 @@ python -m app.web --db data/growth.db --port 8765
 # 浏览器打开 http://127.0.0.1:8765
 ```
 
-界面只读：首页看状态与趋势，成长档案查事项/项目/资料，数据分析看 12/26/52 周趋势、构成与热力图，
+界面不写档案事实（能写的只有分析输入参数、模型服务、agent 投稿与连接 agent）：首页看状态与趋势，成长档案查事项/项目/资料，数据分析看 12/26/52 周趋势、构成与热力图，
 能力画像页看 10 项能力的证据数、平均强度与最近原文（没有证据的能力留空，不给分），
 成长目标页上半是**可跟踪的目标**（`growth_goal`，有周期/达成标准/进度），下半是系统按真实数据算出的
-「下一步该补什么」建议；复盘页看 AI 待审建议，设置页看本人角色、库路径与常用命令。
+「下一步该补什么」建议；设置页看本人角色、库路径与常用命令。
 确认/拒绝建议、导入、备份等写操作仍走命令行。
 
-- 只监听 `127.0.0.1`，无登录、无外网请求；API 全为 GET。
+- 只监听 `127.0.0.1`，无登录、无外网请求；读接口为 GET，写接口限场景/模型服务/agent 投稿/连接 agent（同源校验）。
 - 亮/暗主题（`?theme=dark` 可深链）；≤768px 侧栏收进抽屉。
 - `web/dist` 不进版本库：没有构建产物时服务仍能启动，但页面会提示先构建。
 - 设计规范、页面方案与实施记录见 `docs/UI设计方案.md`。
@@ -194,6 +200,8 @@ python -m app.cli feishu logout        # 清除本机保存的用户令牌
 可以直接删除；真实档案请使用默认的 `data/growth.db`。
 `data/demo.pristine.db` 是只导入过演示资料的干净副本，`tools/step3_demo.sh` 与
 `tools/step4_demo.sh` 每次运行都会先还原它，因此演示脚本可以反复执行。
+`tools/step5_demo.py` 在还原后的库上补齐场景、10 条能力证据、8 条招聘样本与目标薪资基准，
+让 `analyze` 直接产出五块结论（位置/差距/优势/变化/下一步），已接入 `step3_demo.sh` 第 14 步。
 `data/step3.log`、`data/step4.log` 是这两个脚本最近一次的完整输出。
 
 ## 已实现的约束（对应需求 1.4 设计原则）
@@ -271,7 +279,12 @@ python -m app.cli feishu logout        # 清除本机保存的用户令牌
 - **标注**：`python -m app.cli capability map` 分批把没有证据的事项送进模型，产出
   `change_proposal`（target=`capability_evidence`）。每条建议必须带一句逐字来自事项标题或正文的引用，
   强度 1–5（1 参与 / 2 独立完成常规 / 3 独立负责复杂 / 4 定标准带人 / 5 定义方向并被外部验证）。
-- **确认**：建议在「复盘 → 待处理建议」里确认，或用 `Review.confirm_batch(job_id=...)` 批量确认；
+- **按岗位模板标**：`capability map --template "AI 产品经理"` 会把 `roles/<标签>.json` 的身份边界与
+  五级锚点注入提示词（`prompts/capability_evidence.v2.json`），模型可只给级别、代码按模板词表换算强度。
+  已有证据要按新模板重算时用 `capability remap --template …`，先 `--dry-run` 看「将影响 N 条证据」。
+- **模板体检**：`python tools/role_template.py check "AI 产品经理"` 跑三道体检（结构 / JD 覆盖 / 历史覆盖），
+  挂不上能力的 JD 超过 25% 或声明要跟市场比的能力零命中就会判不通过，退出码 1。
+- **确认**：走 `python -m app.cli ai confirm <建议ID>`，批量确认用 `python -m app.cli ai confirm --job <作业ID>`；
   只有确认后的证据才进入画像。
 - **岗位链路**：周报常只写「XX 需求完成评审并推进」，不会写调研、PRD、方案。`capability infer`
   按 `user_profile.current_title` 选择岗位链路（产品经理：调研与验证 → PRD 与方案 → 推进与协作 →
@@ -329,11 +342,15 @@ python -m app.cli feishu logout        # 清除本机保存的用户令牌
   可读你「我的空间」的全部云文档）。用户身份需要在开放平台配置重定向 URL
   `http://localhost:8765/callback` 并开通对应权限后发布版本，首次授权前 `feishu check`
   会提示还缺哪一步。
-- 第 6 步及之后（特征画像、成长曲线、成果案例中心、个人材料中心、Agent 接口、备份迁移）未开始；
-  `achievement_*`、`material`、`growth_stage`/`growth_snapshot` 等表已建好但还没有写入方。
+- 第 6–8 步（特征画像、成长曲线、成果案例中心、个人材料中心）未开始；备份迁移已做、安全验证待补；
+  `achievement_*`、`material`、`personal_trait`、`growth_stage` 等表已建好但还没有写入方。
+  `growth_snapshot` 只由 `python -m app.cli analyze --save` 写（scope=global 的整份报告），
+  还没有按阶段切片的快照。
 - 主题归并（`theme_merge`）与事项级去重尚未做：第 4 步不做标题匹配，语义重叠的事项靠第 5 步的
   `work_theme` + `theme_member` 相似度处理。
-- 界面首期只读：审核写操作、导出图片、键盘快捷流在 P2（`docs/UI设计方案.md` 第 9 节）。
+- 界面仍不能审建议：审核写操作、导出图片、键盘快捷流在 P2（`docs/UI设计方案.md` 第 9 节）；
+  建议目前只能在 CLI 里 `ai confirm` / `ai reject`。
+- 桌面壳（Tauri + sidecar）未开工：本机没有 Rust 工具链与 MSVC 链接器（见 `docs/实施计划.md` WP6）。
 - 能力雷达已可用（第 5 步）；阶段对比与成长曲线仍为空态：它们依赖第 7 步的 `growth_stage` / `growth_snapshot` 数据。
 - 市场定位只覆盖 51job 列表样本，且没有 JD 正文：`job_requirement` 表已建好，等后续解析 JD 后再写入；
   `salary_benchmark` 也还没有录入行业报告口径的数据。

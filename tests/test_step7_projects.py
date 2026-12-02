@@ -6,6 +6,7 @@
 
 运行：python -m unittest discover -s tests -v
 """
+import json
 import os
 import shutil
 import sys
@@ -144,6 +145,52 @@ class TestGrowth(BaseCase):
         self.assertEqual(2, data["totals"]["evidence"])
         self.assertEqual(1, data["totals"]["capabilities"])
         api.store.close()
+
+
+
+class TestBatchGenerate(BaseCase):
+    def test_generate_many_reuses_system_prompt_and_maps_results(self):
+        ids = [self.add_project("平台甲"), self.add_project("平台乙")]
+        for pid in ids:
+            self.add_item("完成需求梳理", pid)
+        calls = []
+
+        class BatchLLM:
+            config = None
+
+            def chat(self, messages, **kwargs):
+                calls.append(messages)
+                return type("Reply", (), {
+                    "text": json.dumps({"items": [
+                        {"序号": 1, "介绍": "平台甲聚焦场景识别，我负责方案设计与验收，已交付三份文档。"},
+                        {"序号": 2, "介绍": "平台乙聚焦模型评估，我负责指标梳理与沟通，已形成评估口径。"},
+                    ]})
+                })()
+
+        curator = ProjectCurator(self.store, llm=BatchLLM())
+        texts = curator.generate_many([self.store.get("project", pid) for pid in ids])
+        self.assertEqual(len(calls), 1)
+        self.assertLessEqual(len(calls[0][0]["content"]), 800)  # 一次 system 提示词
+        self.assertIn("平台甲", texts[ids[0]])
+        self.assertIn("平台乙", texts[ids[1]])
+
+    def test_generate_many_falls_back_per_project_on_bad_reply(self):
+        ids = [self.add_project("平台甲"), self.add_project("平台乙")]
+        for pid in ids:
+            self.add_item("完成需求梳理", pid)
+
+        class BadLLM:
+            config = None
+
+            def chat(self, messages, **kwargs):
+                return type("Reply", (), {"text": "not json"})()
+
+        curator = ProjectCurator(self.store, llm=BadLLM())
+        texts = curator.generate_many([self.store.get("project", pid) for pid in ids])
+        self.assertEqual(len(texts), 2)
+        for pid in ids:
+            self.assertTrue(texts[pid])
+            self.assertIn(self.store.get("project", pid)["name"], texts[pid])
 
 
 if __name__ == "__main__":

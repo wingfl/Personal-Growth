@@ -34,17 +34,29 @@ function normalize(raw, keyword) {
   };
 }
 
-async function openSession(browser, { keyword, cityCode }) {
+async function openSession(browser, { keyword, cityCode, interactive = false, waitSeconds = 120, log = () => {} }) {
   const page = await browser.newPage();
   await page.setUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0");
   await page.setExtraHTTPHeaders({ "Accept-Language": "zh-CN,zh;q=0.9" });
   await page.goto(searchUrl(keyword, cityCode), { waitUntil: "domcontentloaded", timeout: 45000 });
   await sleep(5000);
-  const title = await page.title();
-  if (/安全验证|验证/.test(title)) {
-    throw new Error("BOSS 要求安全验证：先运行 node login.js，在打开的窗口里点一次验证/登录");
+  let title = await page.title();
+  if (!/安全验证/.test(title)) return page;
+  if (!interactive) {
+    throw new Error("BOSS 要求安全验证：用 --show 打开窗口，在窗口里完成验证后会自动继续");
   }
-  return page;
+  log(`  BOSS 弹出安全验证：请在窗口里完成验证（最多等 ${waitSeconds} 秒）`);
+  const started = Date.now();
+  while (Date.now() - started < waitSeconds * 1000) {
+    await sleep(2000);
+    title = await page.title().catch(() => "安全验证");
+    if (!/安全验证/.test(title)) {
+      log("  验证已通过，继续采集");
+      await sleep(3000);
+      return page;
+    }
+  }
+  throw new Error(`等待 ${waitSeconds} 秒仍未通过安全验证，本次跳过`);
 }
 
 async function parseCards(page) {

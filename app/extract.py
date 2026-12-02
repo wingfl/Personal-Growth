@@ -194,7 +194,8 @@ class Extraction:
 
     # ---- 提取 -------------------------------------------------------
     def run(self, document_id, model=None, max_fragments=None, existing_item_limit=50,
-            temperature=None, max_tokens=None, trigger_type="manual", dry_run=False):
+            temperature=None, max_tokens=None, trigger_type="manual", dry_run=False,
+            skip_existing=False):
         template = self.active_template("document_extract")
         workflow = self.active_workflow("document_extract")
         doc = self._require("source_document", document_id)
@@ -221,6 +222,13 @@ class Extraction:
                     "template_id": template["id"],
                     "workflow_id": workflow["id"] if workflow else None}
 
+        _, used_at = self._find_job_ids(document_id)
+        if skip_existing and used_at:
+            # 资料已经跑过一次成功的提取：默认不重复烧 token。--force 可绕过。
+            return {"skipped": True, "document_id": document_id,
+                    "reason": "这份资料已经成功提取过；用 --force 重新提取",
+                    "last_extracted_at": used_at}
+
         job_id = self.store.insert("ai_job", {
             "job_type": "document_extract",
             "trigger_type": trigger_type,
@@ -241,7 +249,8 @@ class Extraction:
 
         started = datetime.now(timezone.utc)
         try:
-            reply = self.llm.chat(messages, temperature=temperature, max_tokens=max_tokens)
+            reply = self.llm.chat(messages, temperature=temperature, max_tokens=max_tokens,
+                                  feature="extract")
             try:
                 data = parse_json_reply(reply.text)
             except LLMError as exc:
@@ -250,7 +259,8 @@ class Extraction:
                 if exc.code != "parse_failed" or reply.finish_reason != "length":
                     raise
                 budget = min((max_tokens or self.llm.config.max_tokens) * 2, 65536)
-                reply = self.llm.chat(messages, temperature=temperature, max_tokens=budget)
+                reply = self.llm.chat(messages, temperature=temperature, max_tokens=budget,
+                                      feature="extract-retry")
                 data = parse_json_reply(reply.text)
             batch_id = uuid7()
             period = {"start": doc.get("period_start"), "end": doc.get("period_end"),
@@ -598,6 +608,30 @@ class Extraction:
         return text
 
     # ---- 查询 -------------------------------------------------------
+    def _find_job_ids(self, document_id):
+        """返回这份资料跑过的成功提取作业 id 与最近完成时间。
+
+        用 ai_job.input_scope（document_id）判定，不用 processing_status：
+        后者在导入解析出片段时就置为 extracted，并不表示已跑过 AI。
+        """
+        rows = self.store.query(
+            "SELECT id, input_scope, finished_at FROM ai_job WHERE job_type = ? "
+            "AND status = 'succeeded' AND deleted_at IS NULL ORDER BY finished_at DESC",
+            ("document_extract",),
+        )
+        ids, used_at = [], None
+        for row in rows:
+            try:
+                scope = json.loads(row.get("input_scope") or "{}")
+            except (TypeError, ValueError):
+                continue
+            if scope.get("document_id") != document_id:
+                continue
+            ids.append(row["id"])
+            if used_at is None:
+                used_at = row.get("finished_at")
+        return ids, used_at
+
     def jobs(self, limit=20):
         return self.store.list("ai_job", limit=limit, order_by="created_at DESC")
 

@@ -92,3 +92,6 @@ $CLI item list --limit 6
 
 echo "== 13. 总览 =="
 $CLI overview
+
+echo "== 14. 补齐演示场景 / 证据 / 市场样本，生成可演示的五块分析结论 =="
+python tools/step5_demo.py "$DB"

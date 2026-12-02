@@ -1,10 +1,12 @@
 import { useEffect, useRef } from "react";
 import * as echarts from "echarts/core";
 import type { EChartsOption } from "echarts";
-import { BarChart, HeatmapChart, LineChart, RadarChart } from "echarts/charts";
+import { BarChart, HeatmapChart, LineChart, RadarChart, ScatterChart } from "echarts/charts";
 import {
   GridComponent,
   LegendComponent,
+  MarkAreaComponent,
+  MarkLineComponent,
   TooltipComponent,
   VisualMapComponent,
 } from "echarts/components";
@@ -12,7 +14,21 @@ import { CanvasRenderer } from "echarts/renderers";
 import { cn } from "@/lib/utils";
 
 // 只注册用到的图表与组件：完整包 1.3MB，按需引入后约 400KB
-echarts.use([LineChart, BarChart, HeatmapChart, RadarChart, GridComponent, TooltipComponent, LegendComponent, VisualMapComponent, CanvasRenderer]);
+// 漏注册的图表不会报错、只会静默不画：散点要 ScatterChart，markLine/markArea 也要单独注册。
+echarts.use([
+  LineChart,
+  BarChart,
+  HeatmapChart,
+  RadarChart,
+  ScatterChart,
+  GridComponent,
+  TooltipComponent,
+  LegendComponent,
+  VisualMapComponent,
+  MarkLineComponent,
+  MarkAreaComponent,
+  CanvasRenderer,
+]);
 
 type Props = {
   // 允许对象字面量直接传入：ECharts 的类型要求字面量 as const，实践中过于繁琐

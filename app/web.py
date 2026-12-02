@@ -1,30 +1,54 @@
 # -*- coding: utf-8 -*-
-"""本地只读 Web 界面：静态页 + JSON API。
+"""本地 Web 界面：静态页 + JSON API（读 + 少量同源写接口）。
 
 形态：`python -m app.web --db data/growth.db --port 8765`
 - 只监听 127.0.0.1，单用户本地使用，不做登录；
-- 只提供 GET 接口，写操作仍在 CLI（`ai confirm` 等）；
+- 不直接写档案事实。写接口只有四类：
+  1. 「场景」——身份、目标岗位、履历（POST/PATCH/DELETE）。它们是分析时的输入参数，
+     不是档案事实；
+  2. 「模型服务」——`/api/llm` 保存配置与密钥（密钥进系统钥匙串）；
+  3. 「agent 投稿」（WP2）——`/api/documents/import` 导入资料、`/api/items/propose`
+     把候选落成 pending 建议。建议要用户确认才会变成事项；
+  4. 「连接 agent」（WP7）——`/api/agent-link` 只改本机 agent 的配置文件
+     （写前备份、用标记块包裹），不碰档案库；
+- 审核建议（确认/驳回）、批量导入、备份仍以 CLI 为准；
+- 写接口只接受同源请求（校验 Origin），避免本地服务被任意网页当成写入端点；
 - 只用标准库（http.server / json / datetime），产品代码仍零第三方依赖。
 
-接口清单见 docs/UI设计方案.md 第 8.3 节。
+接口清单见 docs/模块与接口.md 第 2.15 节（实现以源码为准，UI设计方案第 8.3 节为首版记录）。
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import mimetypes
 import os
+import re
 import sys
 import threading
 from datetime import date, datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
+from . import __version__
+from . import analysis
+from . import agent_link as agent_link_module
+from . import config as config_module
+from . import importers
+from . import role_template as role_template_module
+from . import secrets as secrets_module
+from .extract import ENGINE_FIELDS, IGNORED_KEYS, NAME_FIELD
 from .ids import now_iso
-from .store import Store
+from .model_meta import Model as ModelMeta
+from .model_meta import ValidationError
+from . import llm as llm_module
+from . import runtime
+from .store import Conflict, ModelError, NotFound, Store
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_DIST = os.path.join(ROOT, "web", "dist")
+APP_VERSION = __version__
 
 
 def _week_start(value):
@@ -48,6 +72,14 @@ def _now():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _require_text(payload, key, label):
+    """取一个必填字符串：去空白后不能为空，否则按 400 处理。"""
+    value = payload.get(key)
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("%s不能为空" % label)
+    return value.strip()
+
+
 def _month_range(start, end):
     """闭区间内的连续月份，形如 ["2026-01", "2026-02"]。"""
     y, m = int(start[:4]), int(start[5:7])
@@ -62,7 +94,11 @@ def _month_range(start, end):
 
 
 class Api:
-    """只读查询层：把库里的行聚合成页面需要的形状。"""
+    """查询层：把库里的行聚合成页面需要的形状。
+
+    写能力只限两类——「场景」输入参数（身份 / 目标岗位 / 履历）与 agent 投稿
+    （把候选落成 pending 建议）。审核建议（确认 / 拒绝）直接落档案事实，只走 CLI。
+    """
 
     def __init__(self, db_path):
         self.db_path = db_path
@@ -95,10 +131,38 @@ class Api:
         return self.store.list("work_item", where or {}, limit=limit,
                                order_by="occurred_at DESC")
 
+    def _evidence_by_target(self, ids):
+        """一次查出这批对象的已确认证据，按对象聚合。"""
+        ids = [str(one) for one in ids if one]
+        if not ids:
+            return {}
+        marks = ",".join("?" * len(ids))
+        rows = self.store.query(
+            "SELECT e.target_id AS target_id, c.name AS name, e.strength AS strength"
+            " FROM capability_evidence e JOIN capability c ON c.id = e.capability_id"
+            " WHERE e.deleted_at IS NULL AND e.target_id IN (%s)" % marks, ids)
+        groups = {}
+        for row in rows:
+            groups.setdefault(row["target_id"], []).append(row)
+        out = {}
+        for target_id, rows in groups.items():
+            counts = {}
+            for row in rows:
+                slot = counts.setdefault(row["name"], [0, 0.0])
+                slot[0] += 1
+                slot[1] += float(row["strength"] or 0)
+            out[target_id] = [
+                {"name": name, "count": count,
+                 "avg_strength": round(total / count, 1) if count else None}
+                for name, (count, total) in sorted(
+                    counts.items(), key=lambda kv: (-kv[1][0], -kv[1][1]))[:3]]
+        return out
+
     @staticmethod
-    def _item_card(item, projects):
+    def _item_card(item, projects, capabilities=None):
         project = projects.get(item.get("project_id")) if item.get("project_id") else None
         return {"id": item["id"], "title": item["title"],
+                "capabilities": capabilities or [],
                 "occurred_at": item.get("occurred_at"),
                 "date_precision": item.get("date_precision"),
                 "item_type": item.get("item_type"),
@@ -134,8 +198,12 @@ class Api:
 
         active = [p for p in projects.values()
                   if p.get("status") in ("active", "in_progress", "planning")]
+        # 项目卡上的迷你趋势：和上方趋势图共用同一组周桶，12 个数字对齐同一段日期
+        week_starts = [_week_start(point["week_start"]) for point in series]
+        slot_of = {start: index for index, start in enumerate(week_starts)}
         by_project = {}
         latest_activity = {}
+        project_spark = {}
         for item in items:
             pid = item.get("project_id")
             if pid:
@@ -143,13 +211,26 @@ class Api:
                 occurred = item.get("occurred_at") or ""
                 if occurred > latest_activity.get(pid, ""):
                     latest_activity[pid] = occurred
+                slot = slot_of.get(_week_start(occurred))
+                if slot is not None:
+                    spark = project_spark.setdefault(pid, [0] * len(series))
+                    spark[slot] += 1
         active_cards = sorted(
             ({"id": p["id"], "name": p["name"], "status": p.get("status"),
               "role": p.get("my_role"), "goal": p.get("goal"),
               "updated_at": p.get("updated_at"), "item_count": by_project.get(p["id"], 0),
-              "last_activity": latest_activity.get(p["id"])}
+              "last_activity": latest_activity.get(p["id"]),
+              "spark": project_spark.get(p["id"], [0] * len(series))}
              for p in active),
             key=lambda row: (row["last_activity"] or "", row["updated_at"] or ""), reverse=True)
+
+        # 证据强度结构：1 参与 → 5 定义方向；用来回答「证据多但深不深」
+        strength = [0, 0, 0, 0, 0]
+        for row in self.store.conn.execute(
+                "SELECT CAST(strength AS INTEGER) AS s, COUNT(*) FROM capability_evidence GROUP BY s"):
+            level, count = row
+            if level and 1 <= level <= 5:
+                strength[int(level) - 1] += int(count)
 
         missing_domain = [item for item in items if not item.get("domain_id")]
         missing_goal = [p for p in active if not (p.get("goal") or "").strip()]
@@ -169,6 +250,7 @@ class Api:
                       "previous_4w": previous, "delta_pct": delta},
             "recent_items": [self._item_card(item, projects) for item in items[:12]],
             "active_projects": active_cards[:6],
+            "strength": strength,
             "todos": {"pending_proposals": pending,
                       "items_missing_domain": len(missing_domain),
                       "projects_missing_goal": len(missing_goal)},
@@ -200,31 +282,63 @@ class Api:
         offset = max(int(params.get("offset") or 0), 0)
         limit = min(max(int(params.get("limit") or 50), 1), 200)
         page = rows[offset:offset + limit]
+        evidence = self._evidence_by_target([row["id"] for row in page])
         return {"total": total, "offset": offset, "limit": limit,
-                "items": [self._item_card(row, projects) for row in page]}
+                "items": [self._item_card(row, projects, evidence.get(row["id"]))
+                          for row in page]}
 
     def projects(self):
         projects = self._project_map()
-        counts, latest = {}, {}
+        counts, latest, earliest = {}, {}, {}
+        item_project = {}
         for item in self._items():
             pid = item.get("project_id")
             if not pid:
                 continue
+            item_project[item["id"]] = pid
             counts[pid] = counts.get(pid, 0) + 1
             occurred = item.get("occurred_at") or ""
+            if not occurred:
+                continue
             if occurred > latest.get(pid, ""):
                 latest[pid] = occurred
+            if occurred < earliest.get(pid, "9999"):
+                earliest[pid] = occurred
+        # 每个项目的「能力值」：把事项上的证据汇总到项目，只留前三项
+        caps = {}
+        for item_id, rows in self._evidence_by_target(list(item_project)).items():
+            pid = item_project.get(item_id)
+            if not pid:
+                continue
+            for cap in rows:
+                slot = caps.setdefault(pid, {}).setdefault(cap["name"], [0, 0.0])
+                slot[0] += cap["count"]
+                slot[1] += (cap["avg_strength"] or 0) * cap["count"]
+        project_caps = {
+            pid: [{"name": name, "count": count,
+                   "avg_strength": round(total / count, 1) if count else None}
+                  for name, (count, total) in sorted(
+                      items.items(), key=lambda kv: (-kv[1][0], -kv[1][1]))[:3]]
+            for pid, items in caps.items()}
+
         cards = []
         for row in projects.values():
+            first, last = earliest.get(row["id"]), latest.get(row["id"])
             cards.append({"id": row["id"], "name": row["name"],
                           "status": row.get("status"), "project_type": row.get("project_type"),
                           "my_role": row.get("my_role"), "goal": row.get("goal"),
                           "intro": row.get("intro"),
                           "start_date": row.get("start_date"), "end_date": row.get("end_date"),
                           "item_count": counts.get(row["id"], 0),
-                          "last_activity": latest.get(row["id"])})
+                          "capabilities": project_caps.get(row["id"], []),
+                          "last_activity": last,
+                          # project.start_date/end_date 大多为空，跨度只能用事项的最早/最晚时间推
+                          "span_start": first, "span_end": last})
         cards.sort(key=lambda row: (row["item_count"], row["last_activity"] or ""), reverse=True)
-        return {"total": len(cards), "items": cards}
+        span_starts = [card["span_start"] for card in cards if card["span_start"]]
+        span_ends = [card["span_end"] for card in cards if card["span_end"]]
+        span = {"start": min(span_starts), "end": max(span_ends)} if span_starts else None
+        return {"total": len(cards), "items": cards, "span": span}
 
     def project(self, project_id):
         row = self.store.get("project", project_id)
@@ -321,17 +435,217 @@ class Api:
                               "weekday": weekday, "count": count})
         return {"weeks": int(weeks), "max": max_count, "cells": cells}
 
-    # ---- 复盘 / 建议 -------------------------------------------------
-    def proposals(self, params):
-        status = params.get("status") or "pending"
-        rows = self.store.list("change_proposal", {"status": status}, limit=200,
-                               order_by="created_at DESC")
-        return {"total": self.store.count("change_proposal", {"status": status}),
-                "items": [{"id": row["id"], "change_type": row["change_type"],
-                           "entity": row["target_entity_type"],
-                           "summary": row.get("diff_summary"),
-                           "created_at": row.get("created_at"),
-                           "job_id": row.get("job_id")} for row in rows]}
+    # ---- agent 投稿（WP2）：只落 pending 建议，不写正式档案 ---------------
+    def propose_items(self, payload):
+        """把 agent 给的候选事项落成 pending 建议。
+
+        契约（docs/技术架构.md 4.4）：每条候选必须带 quote（引用原文），
+        没有引用的候选不建建议；idempotency_key 相同只建一次。
+        """
+        candidates = payload.get("items")
+        if not isinstance(candidates, list) or not candidates:
+            raise ValueError("items 必须是非空数组")
+        if len(candidates) > 50:
+            raise ValueError("一次最多提交 50 条候选")
+        fallback = payload.get("idempotency_key")
+        if fallback is not None:
+            fallback = self._idempotency(fallback)
+
+        created, duplicated, skipped = [], [], []
+        for index, raw in enumerate(candidates):
+            if not isinstance(raw, dict):
+                skipped.append({"index": index, "reason": "候选必须是 JSON 对象"})
+                continue
+            key = raw.get("idempotency_key") or fallback
+            if key is None:
+                key = self._hash_candidate(raw)
+            else:
+                key = self._idempotency(key)
+            found = self.store.find_one("change_proposal", idempotency_key=key)
+            if found:
+                duplicated.append({"index": index, "id": found["id"],
+                                   "idempotency_key": key,
+                                   "status": found.get("status")})
+                continue
+            try:
+                created.append(self._propose_one(raw, key))
+            except ValueError as exc:
+                skipped.append({"index": index, "reason": str(exc)})
+
+        if created:
+            self.store.commit()
+        return {"created": len(created), "duplicated": len(duplicated),
+                "skipped": len(skipped),
+                "pending_total": self.store.count("change_proposal", {"status": "pending"}),
+                "items": created, "duplicates": duplicated, "skips": skipped}
+
+    def _propose_one(self, raw, idempotency_key, default_entity="work_item"):
+        entity = raw.get("entity") or raw.get("target_entity_type") or default_entity
+        if entity not in NAME_FIELD:
+            raise ValueError("不支持的建议实体：%s" % entity)
+        candidates = raw.get("payload")
+        if candidates is None:
+            candidates = {k: v for k, v in raw.items()
+                          if k not in ("entity", "target_entity_type", "idempotency_key",
+                                       "evidences", "reason", "job_id", "batch_id")}
+        if not isinstance(candidates, dict):
+            raise ValueError("payload 必须是 JSON 对象")
+        payload = {k: v for k, v in candidates.items()
+                   if k in self.store.model.fields(entity)
+                   and k not in IGNORED_KEYS and v not in (None, "", [])}
+        payload = self._coerce_json_fields(entity, payload)
+        name = payload.get(NAME_FIELD[entity]) or ""
+        if not name:
+            raise ValueError("候选缺少 %s" % NAME_FIELD[entity])
+
+        reason = raw.get("reason") or None
+        evidences = self._usable_evidences(raw.get("evidences"))
+        if not evidences:
+            raise ValueError("候选缺少引用：evidences 里至少要有 1 条指向真实片段的 quote")
+        problems = self._problems(entity, payload)
+        summary = "新增%s「%s」" % (self.store.model.entity(entity)["name"], name)
+        if problems:
+            summary += "；确认前还需要补：" + "、".join(problems[:4])
+            if not reason:
+                reason = "建议内容尚不完整：" + "；".join(problems[:4])
+
+        proposal_id = self.store.insert("change_proposal", {
+            "job_id": raw.get("job_id"),
+            "batch_id": raw.get("batch_id"),
+            "change_type": "create",
+            "target_entity_type": entity,
+            "proposed_payload": json.dumps(payload, ensure_ascii=False),
+            "diff_summary": summary,
+            "reason": reason,
+            "status": "pending",
+            "priority": 3,
+            "idempotency_key": idempotency_key,
+        })
+        evidenced = self._write_evidences(proposal_id, evidences)
+        return {"id": proposal_id, "entity": entity, "name": name,
+                "summary": summary, "status": "pending",
+                "idempotency_key": idempotency_key,
+                "requirements": problems, "evidence_count": evidenced}
+
+    def _usable_evidences(self, rows):
+        """筛出真正能落库的引用：片段必须存在，quote 缺省时取片段正文开头。"""
+        if not isinstance(rows, list):
+            return []
+        usable = []
+        for row in rows[:20]:
+            if not isinstance(row, dict):
+                continue
+            fragment_id = row.get("fragment_id")
+            if not fragment_id:
+                continue
+            try:
+                fragment = self.store.get("source_fragment", fragment_id)
+            except NotFound:
+                continue
+            quote = (row.get("quote") or "").strip()
+            if not quote:
+                quote = (fragment.get("text") or "").strip()[:200]
+            if not quote:
+                continue
+            relevance = row.get("relevance_type")
+            if relevance not in self.store.model.enum_values("relevance_type"):
+                relevance = "primary_source"
+            start = row.get("quote_char_start")
+            try:
+                start = -1 if start is None else int(start)
+            except (TypeError, ValueError):
+                start = -1
+            usable.append({"fragment_id": fragment_id, "quote": quote[:2000],
+                           "relevance_type": relevance, "start": start})
+        return usable
+
+    def _write_evidences(self, proposal_id, evidences):
+        written = 0
+        for row in evidences:
+            values = {"proposal_id": proposal_id, "fragment_id": row["fragment_id"],
+                      "quote": row["quote"], "relevance_type": row["relevance_type"]}
+            if row["start"] >= 0:
+                values["quote_char_start"] = row["start"]
+                values["quote_char_end"] = row["start"] + len(row["quote"])
+            self.store.insert("proposal_evidence", values)
+            written += 1
+        return written
+
+    def _problems(self, entity, payload):
+        try:
+            self.store.model.validate_values(entity, payload, require_all=True)
+            return []
+        except ValidationError as exc:
+            return [p for p in exc.problems
+                    if not any("%s.%s" % (entity, name) in p for name in ENGINE_FIELDS)]
+        except ModelError as exc:
+            return [str(exc)]
+
+    def _coerce_json_fields(self, entity, payload):
+        for name, value in list(payload.items()):
+            spec = self.store.model.fields(entity).get(name) or {}
+            if spec.get("t") != "json" or not isinstance(value, str):
+                continue
+            text = value.strip()
+            if not text:
+                payload.pop(name)
+                continue
+            try:
+                payload[name] = json.loads(text)
+            except ValueError:
+                parts = [p.strip() for p in re.split(r"[；;、,，\n]", text) if p.strip()]
+                payload[name] = parts or [text]
+        return payload
+
+    @staticmethod
+    def _idempotency(value):
+        if not isinstance(value, str):
+            raise ValueError("idempotency_key 必须是字符串")
+        value = value.strip()
+        if not value:
+            return None
+        if len(value) > 200:
+            raise ValueError("idempotency_key 过长（上限 200 字）")
+        return value
+
+    @staticmethod
+    def _hash_candidate(raw):
+        body = {k: v for k, v in raw.items() if k != "idempotency_key"}
+        text = json.dumps(body, ensure_ascii=False, sort_keys=True, default=str)
+        return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+    def import_document(self, payload):
+        """导入一份外部资料（agent 投稿）：只落原始资料与片段，不碰正式档案。"""
+        path = (payload.get("path") or "").strip()
+        text = payload.get("text")
+        if path and isinstance(text, str) and text.strip():
+            raise ValueError("path 与 text 只能给一个")
+        doc_type = payload.get("doc_type") or payload.get("type")
+        if doc_type is not None and doc_type not in self.store.model.enum_values(
+                "document_type"):
+            raise ValueError("未知资料类型：%s" % doc_type)
+        duplicate_handling = payload.get("duplicate_handling") or "skip"
+        if duplicate_handling not in self.store.model.enum_values("duplicate_handling"):
+            raise ValueError("未知重复处理方式：%s" % duplicate_handling)
+
+        if path:
+            result = importers.import_file(
+                self.store, path, doc_type=doc_type, source_channel="agent_api",
+                duplicate_handling=duplicate_handling,
+                title=(payload.get("title") or None))
+        elif isinstance(text, str) and text.strip():
+            result = importers.import_text(
+                self.store, payload.get("title") or "未命名资料", text, doc_type=doc_type,
+                source_channel="agent_api", duplicate_handling=duplicate_handling,
+                period_start=payload.get("period_start"),
+                period_end=payload.get("period_end"),
+                external_id=payload.get("external_id"),
+                external_url=payload.get("external_url") or payload.get("url"),
+                fmt=payload.get("format") or payload.get("fmt") or "markdown")
+        else:
+            raise ValueError("path 与 text 至少给一个")
+        self.store.commit()
+        return result
 
     def _goal_cards(self):
         """成长目标实体：进度、剩余天数、关联对象名。"""
@@ -414,18 +728,29 @@ class Api:
             months.setdefault(hit["capability_id"], []).append(
                 {"month": hit["month"], "count": hit["n"],
                  "avg_strength": round(hit["s"], 2) if hit["s"] is not None else None})
+        # 强度分布：平均值会掩盖「一条 5 分 + 九条 1 分」，这里给出 1–5 档各有多少条
+        hist = {}
+        for hit in self.store.query(
+                "SELECT capability_id, CAST(strength AS INTEGER) AS s, COUNT(*) AS n"
+                " FROM capability_evidence WHERE deleted_at IS NULL AND strength IS NOT NULL"
+                " GROUP BY capability_id, s"):
+            hist.setdefault(hit["capability_id"], {})[int(hit["s"])] = int(hit["n"])
         groups = {}
         for row in rows:
-            item = dict(row)
-            item["months"] = months.get(row["id"], [])[-8:]
-            item["recent"] = capability_evidence(self.store, row["id"], limit=2)
-            groups.setdefault(row["category"], []).append(item)
+            row["months"] = months.get(row["id"], [])[-8:]
+            counts = hist.get(row["id"], {})
+            row["strength_hist"] = [counts.get(level, 0) for level in (1, 2, 3, 4, 5)]
+            row["recent"] = capability_evidence(self.store, row["id"], limit=2)
+            groups.setdefault(row["category"], []).append(row)
         total = sum(row["evidence_count"] for row in rows)
         covered = len([row for row in rows if row["evidence_count"]])
         strength = [row["avg_strength"] for row in rows if row["avg_strength"]]
         fact_total = sum(row.get("fact_count") or 0 for row in rows)
         inferred_total = sum(row.get("inferred_count") or 0 for row in rows)
         fact_strength = [row["fact_avg_strength"] for row in rows if row["fact_avg_strength"]]
+        # 统一的近 8 个月轴：能力卡只返回有证据的月份，热力图需要补零对齐
+        known = sorted({point["month"] for items in months.values() for point in items})
+        month_axis = _month_range(known[0], known[-1])[-8:] if known else []
         return {
             "generated_at": now_iso(),
             "framework": FRAMEWORK,
@@ -443,6 +768,7 @@ class Api:
             "categories": [{"name": name, "capabilities": items}
                            for name, items in groups.items()],
             "items": rows,
+            "month_axis": month_axis,
             "demand": self._capability_demand(),
         }
 
@@ -479,6 +805,7 @@ class Api:
             "city": city or (profile.get("city") or ""),
             "cities": sorted({r.get("city") for r in self.store.list("job_posting", limit=5000) if r.get("city")}),
             "total_postings": data["samples"],
+            "excluded": data["excluded"],
             "current_salary": current,
             "expected_salary": target,
             "salary_samples": data["salary_samples"],
@@ -487,12 +814,16 @@ class Api:
             "band": data["band"], "band_name": data["band_name"],
             "next_band_at": data["next_band_at"], "to_next_band": data["to_next_band"],
             "bands": data["bands"],
+            "pool": data["pool"],
+            "salary_points": data["salary_points"],
+            "fit": data["fit"],
+            "high_postings": data["high_postings"],
             "groups": market_summary(self.store, city=city)["groups"],
             "gaps": data["gaps"],
             "recommendations": data["recommendations"],
             "benchmarks": data["benchmarks"],
             "chain": playbook(role)[0] if role else None,
-            "caveat": "样本来自公开招聘列表（多数不含 JD 正文）；薪资取区间中值，不含年终奖口径差异。"
+            "caveat": "样本来自公开招聘列表（含智联 JD 正文）；薪资按岗位写明的区间统计，不含年终奖口径差异。"
                       "「要求」由标题、标签、学历、经验折算，不等同于岗位硬门槛。",
         }
 
@@ -520,6 +851,252 @@ class Api:
             "current_salary": "current_salary", "expected_salary": "expected_salary",
         }
         return {"exists": True, **{out: row.get(col) for col, out in mapping.items()}}
+
+    # ---- 岗位模板（WP4）------------------------------------------------
+    def role_templates(self):
+        """已生成的模板清单；界面用它决定要不要显示「先生成」引导。"""
+        rows = role_template_module.templates()
+        return {"total": len(rows), "items": rows,
+                "dir": os.path.relpath(role_template_module.ROLE_DIR, ROOT)}
+
+    def role_template(self, name):
+        """模板全文 + 三道体检的结论，界面/agent 一次拿到能判断的状态。"""
+        template = role_template_module.load(name)
+        problems = role_template_module.validate(template)
+        return {"template": template,
+                "schema": {"ok": not problems, "problems": problems}}
+
+    def role_template_check(self, payload):
+        name = _require_text(payload, "name", "模板名")
+        return role_template_module.check(self.store, name)
+
+    def role_template_generate(self, payload):
+        """按岗位标签生成模板。默认不调模型、直接落盘：界面要的是可用的模板草稿，
+        调模型这件事得用户明确点「用模型起草」才做——它要花时间和 token。"""
+        tag = _require_text(payload, "tag", "岗位标签")
+        codes = payload.get("codes")
+        if codes is not None:
+            if not isinstance(codes, list) or not all(isinstance(c, str) for c in codes):
+                raise ValueError("codes 必须是字符串数组")
+            codes = [code.strip() for code in codes if code.strip()] or None
+        save = payload.get("save", True)
+        if not isinstance(save, bool):
+            raise ValueError("save 只能是 true / false")
+        use_llm = payload.get("use_llm", False)
+        if not isinstance(use_llm, bool):
+            raise ValueError("use_llm 只能是 true / false")
+        llm = None
+        if use_llm:
+            llm = llm_module.LLMClient(llm_module.resolve_config())
+        result = role_template_module.generate(
+            self.store, tag, llm=llm, capability_codes=codes,
+            save_to=None if save else False)
+        template = result["template"]
+        return {
+            "code": template.get("code"),
+            "path": (os.path.relpath(result["path"], ROOT)
+                     if result.get("path") else None),
+            "drafted_by": result.get("drafted_by"),
+            "draft": bool(template.get("draft")),
+            "competencies": len(template.get("competencies") or []),
+            "activities": len(template.get("activities") or []),
+            "problems": result.get("problems") or [],
+            "template": template,
+        }
+
+    # ---- 场景：身份与目标岗位（网页里唯一允许写的地方）----------------
+    PROFILE_WRITABLE = (
+        "display_name", "current_title", "current_company", "industry",
+        "location_city", "years_of_experience", "current_salary",
+        "expected_salary", "target_position", "summary")
+    ROLE_WRITABLE = (
+        "name", "role_family", "city", "keywords", "level",
+        "is_primary", "is_active", "notes")
+
+    def save_profile(self, payload):
+        """保存身份与薪资参数。
+
+        这些字段不参与「档案事实」（事项/证据），只作为分析输入，所以允许网页直接写；
+        仍然保留 revision 乐观锁与审计记录。
+        """
+        patch = {}
+        for key in self.PROFILE_WRITABLE:
+            if key not in payload:
+                continue
+            value = payload[key]
+            if key in ("years_of_experience", "current_salary", "expected_salary"):
+                if value in ("", None):
+                    value = None
+                else:
+                    try:
+                        value = int(value)
+                    except (TypeError, ValueError):
+                        raise ValueError("%s 需要整数" % key)
+                    if value < 0:
+                        raise ValueError("%s 不能为负数" % key)
+            elif isinstance(value, str):
+                value = value.strip() or None
+            patch[key] = value
+        if not patch:
+            return self.profile()
+        rows = self.store.list("user_profile", limit=1)
+        if rows:
+            self.store.update("user_profile", rows[0]["id"], patch)
+        else:
+            self.store.insert("user_profile", {"display_name": patch.get("display_name") or "我",
+                                               "origin": "user", **patch})
+        self.store.commit()
+        return self.profile()
+
+    CAREER_WRITABLE = (
+        "company", "title", "department", "employment_type", "city",
+        "start_date", "end_date", "is_current", "salary", "salary_months",
+        "summary", "achievements", "sort_order")
+
+    def career_history(self):
+        """任职经历：分段记录；当前一段排在前面，历史段按时间倒序补充背景。"""
+        rows = self.store.list("work_history", limit=100)
+        items = []
+        for row in rows:
+            items.append({
+                "id": row["id"], "company": row.get("company"), "title": row.get("title"),
+                "department": row.get("department"),
+                "employment_type": row.get("employment_type") or "full_time",
+                "city": row.get("city"), "start_date": row.get("start_date"),
+                "end_date": row.get("end_date"), "is_current": bool(row.get("is_current")),
+                "salary": row.get("salary"), "salary_months": row.get("salary_months") or 12,
+                "summary": row.get("summary"), "achievements": row.get("achievements"),
+                "sort_order": row.get("sort_order") or 0,
+                "months": _months_between(row.get("start_date"), row.get("end_date")),
+            })
+        # 先按时间倒序，再稳定排序把当前任职顶到最前（sort_order 小的优先）
+        items.sort(key=lambda item: item["start_date"] or "", reverse=True)
+        items.sort(key=lambda item: (0 if item["is_current"] else 1, int(item["sort_order"] or 0)))
+        return {"total": len(items), "items": items,
+                "current": next((item for item in items if item["is_current"]), None)}
+
+    def save_work_history(self, payload, record_id=None):
+        clean = {}
+        for key in self.CAREER_WRITABLE:
+            if key not in payload:
+                continue
+            value = payload[key]
+            if key in ("salary", "salary_months", "sort_order"):
+                if value in ("", None):
+                    value = None
+                else:
+                    try:
+                        value = int(value)
+                    except (TypeError, ValueError):
+                        raise ValueError("%s 需要整数" % key)
+            elif key == "is_current":
+                value = 1 if value else 0
+            elif isinstance(value, str):
+                value = value.strip() or None
+            clean[key] = value
+        if "company" not in clean and record_id is None:
+            raise ValueError("公司不能为空")
+        if "title" not in clean and record_id is None:
+            raise ValueError("职位不能为空")
+        start, end = clean.get("start_date"), clean.get("end_date")
+        if start and end and end < start:
+            raise ValueError("结束时间不能早于开始时间")
+        if clean.get("is_current"):
+            clean["end_date"] = None
+            clean["sort_order"] = -1
+        if record_id is None:
+            clean.setdefault("origin", "user")
+            clean.setdefault("employment_type", "full_time")
+            clean.setdefault("salary_months", 12)
+            record_id = self.store.insert("work_history", clean)
+        else:
+            self.store.update("work_history", record_id, clean)
+        if clean.get("is_current"):
+            for row in self.store.list("work_history", limit=100):
+                if row["id"] != record_id and row.get("is_current"):
+                    self.store.update("work_history", row["id"], {"is_current": 0})
+        self.store.commit()
+        return {"id": record_id, **self.career_history()}
+
+    def delete_work_history(self, record_id):
+        """软删除：历史是事实，删掉会让薪资与职责曲线出现空洞，所以只标记。"""
+        self.store.soft_delete("work_history", record_id)
+        self.store.commit()
+        return {"id": record_id, **self.career_history()}
+
+    def report(self, persist=False):
+        """分析报告：场景 + 证据 + 市场合成的那五块结论。"""
+        return analysis.run(self.store, persist=persist)
+
+    def target_roles(self):
+        rows = self.store.list("target_role", limit=100)
+        items = []
+        for row in rows:
+            keywords = row.get("keywords")
+            if isinstance(keywords, str):
+                try:
+                    keywords = json.loads(keywords)
+                except json.JSONDecodeError:
+                    keywords = []
+            items.append({
+                "id": row["id"], "name": row.get("name"),
+                "role_family": row.get("role_family"), "city": row.get("city"),
+                "level": row.get("level"), "keywords": keywords or [],
+                "is_primary": bool(row.get("is_primary")),
+                "is_active": bool(row.get("is_active")),
+                "notes": row.get("notes"),
+            })
+        items.sort(key=lambda item: (not item["is_primary"], not item["is_active"], item["name"] or ""))
+        return {"total": len(items), "items": items,
+                "role_families": [
+                    {"code": code, "label": self.store.model.enum_label("role_family", code)}
+                    for code in self.store.model.enum_values("role_family")]}
+
+    def save_target_role(self, payload, role_id=None):
+        clean = {}
+        if role_id is None or "name" in payload:
+            name = (payload.get("name") or "").strip()
+            if not name:
+                raise ValueError("岗位名称不能为空")
+            clean["name"] = name
+        if "role_family" in payload:
+            family = payload["role_family"]
+            if family not in self.store.model.enum_values("role_family"):
+                raise ValueError("未知岗位族：%s" % family)
+            clean["role_family"] = family
+        for key in ("city", "level", "notes"):
+            if key in payload:
+                value = payload[key]
+                clean[key] = value.strip() if isinstance(value, str) and value.strip() else None
+        if "keywords" in payload:
+            raw = payload["keywords"]
+            if isinstance(raw, str):
+                raw = [part.strip() for part in raw.replace("，", ",").split(",") if part.strip()]
+            clean["keywords"] = [str(item).strip() for item in (raw or []) if str(item).strip()]
+        for flag in ("is_primary", "is_active"):
+            if flag in payload:
+                clean[flag] = 1 if payload[flag] else 0
+        if role_id is None:
+            clean.setdefault("role_family", "product")
+            clean.setdefault("is_active", 1)
+            clean.setdefault("is_primary", 0)
+            clean.setdefault("origin", "user")  # 界面上填的，来源就是本人
+            role_id = self.store.insert("target_role", clean)
+        else:
+            self.store.update("target_role", role_id, clean)
+        # 主要方向同时只能有一个：设了新的，就把旧的降级
+        if clean.get("is_primary"):
+            for row in self.store.list("target_role", limit=100):
+                if row["id"] != role_id and row.get("is_primary"):
+                    self.store.update("target_role", row["id"], {"is_primary": 0})
+        self.store.commit()
+        return {"id": role_id, **self.target_roles()}
+
+    def delete_target_role(self, role_id):
+        """停用而不是删除：历史采集数据仍按岗位名归属，删了就断链。"""
+        self.store.update("target_role", role_id, {"is_active": 0, "is_primary": 0})
+        self.store.commit()
+        return {"id": role_id, **self.target_roles()}
 
     def goals(self):
         """成长目标：已持久化的目标 + 从真实数据算出的「该补什么」建议。
@@ -583,8 +1160,129 @@ class Api:
                         "suggestions 是按真实数据算出的补全建议，确认后再转成目标。"}
 
 
+PRESETS = [
+    {"id": "siliconflow", "label": "硅基流动", "base_url": "https://api.siliconflow.cn/v1",
+     "models": ["deepseek-ai/DeepSeek-V4.1-Flash", "deepseek-ai/DeepSeek-V3.2",
+                "deepseek-ai/DeepSeek-R1", "Qwen/Qwen3.8-27B"]},
+    {"id": "neorigin", "label": "Neorigin（内置）", "base_url": "https://ai-gateway.neorigin.com.cn/v1",
+     "models": ["deepseek-v4-1-flash"]},
+    {"id": "custom", "label": "自定义（OpenAI 兼容）", "base_url": "", "models": []},
+]
+
+
+def _months_between(start, end):
+    """任职时长（月）：结束为空时算到本月。只用于展示，不参与校验。"""
+    if not start:
+        return None
+    try:
+        begin = date.fromisoformat(str(start)[:10])
+    except ValueError:
+        return None
+    if end:
+        try:
+            finish = date.fromisoformat(str(end)[:10])
+        except ValueError:
+            return None
+    else:
+        finish = date.today()
+    return max(0, (finish.year - begin.year) * 12 + (finish.month - begin.month))
+
+
+def llm_payload():
+    """模型服务的当前设置：密钥只回掩码，附上常见服务商的默认值。"""
+    return {"llm": config_module.describe(), "presets": PRESETS}
+
+
+def save_llm(payload):
+    """非敏感项写 config.json，密钥写系统钥匙串；api_key 留空表示不改。"""
+    if not isinstance(payload, dict):
+        raise ValueError("模型服务设置必须是 JSON 对象")
+    patch = {key: payload[key] for key in ("provider", "base_url", "model", "timeout",
+                                           "max_tokens")
+             if payload.get(key) not in (None, "")}
+    if patch:
+        config_module.save(patch)
+    key = payload.get("api_key")
+    if isinstance(key, str) and key.strip():
+        secrets_module.set(config_module.SECRET_LLM, key.strip())
+    if config_module.describe()["legacy_has_key"]:
+        # 旧版 data/llm.json 里的明文密钥一并搬走，别让它在仓库里继续躺着
+        config_module.migrate()
+    return llm_payload()
+
+
+def test_llm():
+    """真调一次模型：只回「能不能用 / 多久 / 回了什么」，不回密钥。"""
+    client = llm_module.LLMClient(llm_module.resolve_config())
+    reply = client.health_check()
+    config = client.config.describe()
+    return {"ok": True, "model": config["model"], "base_url": config["base_url"],
+            "duration_ms": reply.duration_ms, "usage": reply.usage_summary(),
+            "reply": (reply.text or "").strip()[:80]}
+
+
+def agent_link_status(params=None):
+    """连接 agent：本机装了哪些、连没连、片段长什么样。
+
+    `?agent=cursor` 时只回那一段片段（界面上「查看别的 agent 怎么写」用）。
+    """
+    params = params or {}
+    agent = (params.get("agent") or "").strip()
+    if agent:
+        return {"agent": agent, "snippet": agent_link_module.snippet(agent)}
+    return agent_link_module.status()
+
+
+def agent_link_install(payload):
+    """把 growth 写进某个 agent 的配置：先备份，再写，再回读状态。"""
+    if not isinstance(payload, dict):
+        raise ValueError("连接 agent 的请求必须是 JSON 对象")
+    agent = _require_text(payload, "agent", "agent")
+    dry_run = payload.get("dry_run", False)
+    if not isinstance(dry_run, bool):
+        raise ValueError("dry_run 只能是 true / false")
+    result = agent_link_module.install(agent, dry_run=dry_run)
+    result["status"] = agent_link_module.status()
+    return result
+
+
+def diagnose(db_path=None):
+    """自检：版本、路径、配置与密钥从哪来、要不要迁移、MCP 能不能连上。"""
+    dirs = runtime.app_dirs()
+    described = config_module.describe()
+    runtime_info = runtime.read_runtime(dirs["runtime"], alive_only=True)
+    model = ModelMeta.load()
+    migrated = False
+    if described["legacy_has_key"]:
+        # 旧版 data/llm.json 里还有明文密钥：搬进钥匙串再从文件里抹掉
+        migrated = config_module.migrate()["migrated"]
+        described = config_module.describe()
+    db = os.path.abspath(db_path or DEFAULT_DB)
+    return {
+        "app": {"version": APP_VERSION, "python": sys.version.split()[0],
+                "platform": sys.platform},
+        "paths": dirs,
+        "config": described,
+        "secrets": secrets_module.describe(),
+        "model": {"path": os.path.join(ROOT, "schema", "model.json"),
+                  "version": model.version,
+                  "entities": len(model.entities), "enums": len(model.enums)},
+        "database": {"path": db, "exists": os.path.exists(db)},
+        "migration": {"needed": described["legacy_has_key"], "done": bool(migrated)},
+        "mcp": {
+            "available": True,
+            "command": "python -m app.mcp",
+            "runtime": runtime_info,
+            "connected": bool(runtime_info),
+            "backend": (runtime_info or {}).get("url"),
+        },
+        "agents": agent_link_module.detect(),
+        "presets": PRESETS,
+    }
+
+
 class Handler(BaseHTTPRequestHandler):
-    server_version = "GrowthUI/0.1"
+    server_version = f"GrowthUI/{__version__}"
 
     def log_message(self, fmt, *args):  # 安静：只把 5xx 打到 stderr
         if args and str(args[1]).startswith("5"):
@@ -607,6 +1305,21 @@ class Handler(BaseHTTPRequestHandler):
     def _json(self, payload, status=200):
         self._send(status, payload)
 
+    # ---- 访问控制 ----------------------------------------------------
+    def _authorized(self):
+        """带 token 启动时必须带令牌；不带 token 的旧用法照常放行（127.0.0.1 单用户）。"""
+        token = getattr(self.server, "token", None)
+        if not token:
+            return True
+        header = self.headers.get("Authorization") or ""
+        if header.startswith("Bearer ") and header[7:].strip() == token:
+            return True
+        return (self.headers.get("X-Growth-Token") or "") == token
+
+    def _deny(self):
+        return self._json({"error": "unauthorized",
+                           "detail": "这轮服务启动了访问令牌，请求需要 Authorization: Bearer <token>"}, 401)
+
     def _static(self, path):
         dist = self.server.dist
         rel = path.lstrip("/") or "index.html"
@@ -625,6 +1338,12 @@ class Handler(BaseHTTPRequestHandler):
             ctype += "; charset=utf-8"
         with open(target, "rb") as fp:
             body = fp.read()
+        token = getattr(self.server, "token", None)
+        if token and os.path.basename(target) == "index.html":
+            # 外壳把令牌注入首页，前端据此带上请求头；token 为空时行为不变
+            snippet = ('<script>window.__GROWTH_TOKEN__=%s</script>'
+                       % json.dumps(token)).encode("utf-8")
+            body = body.replace(b"</head>", snippet + b"</head>", 1)
         self.send_response(200)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
@@ -632,14 +1351,122 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     # ---- 路由 --------------------------------------------------------
+    # ---- 写接口（只开放「场景」：身份与目标岗位）---------------------
+    def _body(self):
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        if length <= 0:
+            return {}
+        raw = self.rfile.read(length)
+        try:
+            data = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            raise ValueError("请求体必须是 JSON 对象")
+        if not isinstance(data, dict):
+            raise ValueError("请求体必须是 JSON 对象")
+        return data
+
+    def _same_origin(self):
+        """本地服务也要挡一下：别的网页不能 POST 进来改你的档案。"""
+        origin = self.headers.get("Origin")
+        if not origin:
+            return True  # curl / 命令行
+        host = self.headers.get("Host") or ""
+        return origin.rstrip("/").endswith("//" + host)
+
+    def _write(self, handler):
+        if not self._same_origin():
+            return self._json({"error": "forbidden", "detail": "只接受本站发起的写入"}, 403)
+        try:
+            return self._json(handler())
+        except ValueError as exc:
+            return self._json({"error": "bad_request", "detail": str(exc)}, 400)
+        except NotFound as exc:
+            return self._json({"error": "not_found", "detail": str(exc)}, 404)
+        except Conflict as exc:
+            return self._json({"error": "conflict", "detail": str(exc)}, 409)
+        except ModelError as exc:
+            return self._json({"error": "invalid", "detail": str(exc)}, 400)
+        except role_template_module.TemplateError as exc:
+            # 模板不合规是用法问题，不是服务器坏了
+            return self._json({"error": "invalid", "detail": str(exc)}, 400)
+        except Exception as exc:  # noqa: BLE001 - 本地单用户，返回可读错误更重要
+            return self._json({"error": "internal_error", "detail": str(exc)}, 500)
+
+    def do_POST(self):
+        if not self._authorized():
+            return self._deny()
+        path = urlparse(self.path).path.rstrip("/") or "/"
+        api = self.server.api
+        if path == "/api/profile":
+            return self._write(lambda: api.save_profile(self._body()))
+        if path == "/api/target-roles":
+            return self._write(lambda: api.save_target_role(self._body()))
+        if path == "/api/llm":
+            return self._write(lambda: save_llm(self._body()))
+        if path == "/api/report/run":
+            def run_report():
+                persist = self._body().get("persist", True)
+                if not isinstance(persist, bool):
+                    raise ValueError("persist 只能是 true / false")
+                report = api.report(persist=persist)
+                if persist:
+                    api.store.commit()
+                return report
+
+            return self._write(run_report)
+        if path == "/api/career":
+            return self._write(lambda: api.save_work_history(self._body()))
+        if path.startswith("/api/career/"):
+            record_id = path.rsplit("/", 1)[-1]
+            return self._write(lambda: api.save_work_history(self._body(), record_id))
+        if path == "/api/llm/test":
+            return self._write(lambda: test_llm())
+        if path.startswith("/api/target-roles/"):
+            role_id = path.rsplit("/", 1)[-1]
+            return self._write(lambda: api.save_target_role(self._body(), role_id))
+        if path == "/api/items/propose":
+            return self._write(lambda: api.propose_items(self._body()))
+        if path == "/api/documents/import":
+            return self._write(lambda: api.import_document(self._body()))
+        if path == "/api/role-template/generate":
+            return self._write(lambda: api.role_template_generate(self._body()))
+        if path == "/api/role-template/check":
+            return self._write(lambda: api.role_template_check(self._body()))
+        if path == "/api/agent-link":
+            return self._write(lambda: agent_link_install(self._body()))
+        return self._json({"error": "not found", "path": path}, 404)
+
+    def do_DELETE(self):
+        if not self._authorized():
+            return self._deny()
+        path = urlparse(self.path).path.rstrip("/") or "/"
+        api = self.server.api
+        if path.startswith("/api/target-roles/"):
+            role_id = path.rsplit("/", 1)[-1]
+            return self._write(lambda: api.delete_target_role(role_id))
+        if path.startswith("/api/career/"):
+            record_id = path.rsplit("/", 1)[-1]
+            return self._write(lambda: api.delete_work_history(record_id))
+        return self._json({"error": "not found", "path": path}, 404)
+
     def do_GET(self):
         parsed = urlparse(self.path)
         path = parsed.path.rstrip("/") or "/"
         params = {key: values[-1] for key, values in parse_qs(parsed.query).items()}
+        # 静态资源（外壳自己加载的页面/JS）不校验令牌；数据接口一律校验
+        if path.startswith("/api/") and not self._authorized():
+            return self._deny()
         api = self.server.api
         try:
             if path == "/api/health":
                 return self._json(api.health())
+            if path == "/api/diagnose":
+                return self._json(diagnose(api.db_path))
+            if path == "/api/agent-link":
+                return self._json(agent_link_status(params))
             if path == "/api/summary":
                 return self._json(api.summary())
             if path == "/api/items":
@@ -658,57 +1485,101 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(api.mix())
             if path == "/api/insights/heatmap":
                 return self._json(api.heatmap(int(params.get("weeks") or 26)))
-            if path == "/api/proposals":
-                return self._json(api.proposals(params))
             if path == "/api/goals":
                 return self._json(api.goals())
             if path == "/api/profile":
                 return self._json(api.profile())
+            if path == "/api/target-roles":
+                return self._json(api.target_roles())
+            if path == "/api/llm":
+                return self._json(llm_payload())
+            if path == "/api/career":
+                return self._json(api.career_history())
+            if path == "/api/report":
+                return self._json(api.report())
             if path == "/api/market":
                 return self._json(api.market(params.get("city")))
             if path == "/api/capabilities":
                 return self._json(api.capabilities())
             if path.startswith("/api/capabilities/"):
                 return self._json(api.capability(path.rsplit("/", 1)[-1]))
+            if path == "/api/role-templates":
+                return self._json(api.role_templates())
+            if path.startswith("/api/role-templates/"):
+                return self._json(api.role_template(unquote(path.rsplit("/", 1)[-1])))
             if path.startswith("/api/"):
                 return self._json({"error": "not found", "path": path}, 404)
             return self._static(path)
         except FileNotFoundError as exc:
             return self._json({"error": "not found", "detail": str(exc)}, 404)
+        except role_template_module.TemplateError as exc:
+            return self._json({"error": "not_found", "detail": str(exc)}, 404)
+        except agent_link_module.AgentLinkError as exc:
+            return self._json({"error": "bad_request", "detail": str(exc)}, 400)
         except Exception as exc:  # noqa: BLE001 - 单用户本地服务，返回可读错误更重要
             return self._json({"error": "internal_error", "detail": str(exc)}, 500)
 
 
-def make_server(db_path, port=8765, host="127.0.0.1", dist=DEFAULT_DIST):
-    """建好但还没启动的服务；给 serve() 与一键启动脚本复用。"""
+def make_server(db_path, port=8765, host="127.0.0.1", dist=DEFAULT_DIST, token=None):
+    """建好但还没启动的服务；给 serve() 与一键启动脚本复用。
+
+    port 传 0 时由系统分配空闲端口，真实端口从 ``server.server_address[1]`` 取。
+    """
     server = ThreadingHTTPServer((host, port), Handler)
     server.api = Api(db_path)
     server.dist = os.path.abspath(dist)
+    server.token = token or None
     return server
 
 
-def serve(db_path, host="127.0.0.1", port=8765, dist=DEFAULT_DIST):
-    server = make_server(db_path, port, host, dist)
-    print("个人成长档案界面：http://%s:%d/（Ctrl+C 停止）" % (host, port))
+def serve(db_path, host="127.0.0.1", port=8765, dist=DEFAULT_DIST,
+          token=None, runtime_path=None):
+    server = make_server(db_path, port, host, dist, token=token)
+    actual_port = server.server_address[1]
+    url = "http://%s:%d/" % (host, actual_port)
+    if token:
+        runtime_path = runtime_path or runtime.app_dirs()["runtime"]
+        runtime.write_runtime(runtime_path, {
+            "port": actual_port, "token": token, "url": url,
+            "db": os.path.abspath(db_path),
+        })
+        # 机器可读的一行，外壳/脚本据此连过来；人看的提示走 stderr
+        print(json.dumps({"port": actual_port, "token": token,
+                          "pid": os.getpid(), "url": url}), flush=True)
+        print("个人成长档案界面：%s（Ctrl+C 停止）" % url, file=sys.stderr)
+    else:
+        print("个人成长档案界面：%s（Ctrl+C 停止）" % url)
     try:
         server.serve_forever()
+    except KeyboardInterrupt:
+        pass
     finally:
         server.server_close()
+        if token and runtime_path:
+            runtime.clear_runtime(runtime_path, pid=os.getpid())
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="python -m app.web",
-        description="启动本地只读界面（127.0.0.1，单用户）")
+        description="启动本地界面（127.0.0.1，单用户；读 API + 同源写接口）")
     parser.add_argument("--db", default="data/growth.db", help="数据库路径")
     parser.add_argument("--host", default="127.0.0.1", help="监听地址（默认只监听本机）")
     parser.add_argument("--port", type=int, default=8765, help="端口")
     parser.add_argument("--dist", default=DEFAULT_DIST, help="前端构建产物目录")
+    parser.add_argument("--token", default=None,
+                        help="访问令牌；给了就要求请求带 Bearer，留空为本地开发的老行为")
+    parser.add_argument("--runtime", default=None,
+                        help="runtime.json 路径（默认 %%APPDATA%%/Growth/runtime.json）")
     args = parser.parse_args(argv)
     if not os.path.exists(args.db):
         print("找不到数据库：%s（先执行 python -m app.cli init）" % args.db, file=sys.stderr)
         return 2
-    serve(args.db, args.host, args.port, args.dist)
+    token = args.token
+    if token is None and args.port == 0:
+        token = runtime.new_token()  # 随机端口通常是壳在拉起，顺手生成令牌
+    serve(args.db, args.host, args.port, args.dist, token=token,
+          runtime_path=args.runtime)
     return 0
 
 

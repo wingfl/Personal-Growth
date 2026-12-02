@@ -1,0 +1,171 @@
+{
+  "name": "岗位模板生成（岗位标签 → 五段模板）",
+  "job_type": "role_template",
+  "version": 1,
+  "provider": "neorigin",
+  "is_active": true,
+  "system_prompt": "你是岗位能力模型设计者。你的输出会直接当作提示词参数使用，所以必须严格符合给定结构，不写解说、不写 Markdown、不输出多余字段。只依据给出的能力 code、JD 语料与岗位常识起草；语料里没有的东西不要编造成事实，可以留空或写「待校准」。",
+  "output_schema": {
+    "type": "object",
+    "required": [
+      "identity",
+      "activities",
+      "competencies",
+      "scoring"
+    ],
+    "properties": {
+      "identity": {
+        "type": "object",
+        "required": [
+          "responsible_for",
+          "not_responsible_for"
+        ],
+        "properties": {
+          "responsible_for": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "not_responsible_for": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "activities": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "id",
+            "name",
+            "outputs",
+            "counter_examples"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "outputs": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "counter_examples": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "competencies": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "code",
+            "levels",
+            "evidence_rule"
+          ],
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "levels": {
+              "type": "array",
+              "minItems": 5,
+              "maxItems": 5,
+              "items": {
+                "type": "object",
+                "required": [
+                  "level",
+                  "anchor",
+                  "counter_example"
+                ],
+                "properties": {
+                  "level": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 5
+                  },
+                  "anchor": {
+                    "type": "string"
+                  },
+                  "counter_example": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "evidence_rule": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "scoring": {
+        "type": "object",
+        "required": [
+          "aggregate",
+          "min_evidence",
+          "unknown_policy"
+        ],
+        "properties": {
+          "aggregate": {
+            "type": "string",
+            "enum": [
+              "weighted_mean",
+              "max",
+              "evidence_count"
+            ]
+          },
+          "min_evidence": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "unknown_policy": {
+            "type": "string",
+            "enum": [
+              "uncalibrated",
+              "zero",
+              "ignore"
+            ]
+          },
+          "weights": {
+            "type": "object"
+          }
+        }
+      },
+      "analysis": {
+        "type": "object",
+        "properties": {
+          "market_dimensions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "weights": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  },
+  "user_prompt_template": "岗位标签：{tag}\n\n要输出的结构（字段名与层级必须完全一致，只填内容）：\n{schema_json}\n\n可用能力项（code | 名称 | 定义；competencies 只能从这些 code 里选，不能新增或改名）：\n{capabilities}\n\n本地 JD 语料（标题 | 关键词 | 正文摘录）：\n{corpus}\n\n要求：\n1. identity.responsible_for 与 not_responsible_for 各 3–6 条，必须互不重叠，写清这个岗位做什么、不做什么。\n2. activities 4–8 条，每条要有 outputs（具体产出物，不是「推进」这类动作）与 counter_examples（什么样的情况不算做过这件事）。\n3. competencies 覆盖给出的全部 code；每个 code 恰好 5 个 level，level 从 1 到 5，每级给 anchor（做到什么算这一级，用可观察的行为描述）与 counter_example（什么样不算）。\n4. scoring.aggregate 固定 weighted_mean；min_evidence 取 2；unknown_policy 取 uncalibrated。\n5. analysis.market_dimensions 列出要跟市场比的 code；weights 与 scoring.weights 一致，和为 1。\n6. 全部用中文；不要出现「以上」「总之」这类收尾话。\n7. 只输出一个 JSON 对象，形如 {\"identity\": {...}, \"activities\": [...], \"competencies\": [...], \"scoring\": {...}, \"analysis\": {...}}。",
+  "variables": [
+    "tag",
+    "schema_json",
+    "capabilities",
+    "corpus"
+  ]
+}

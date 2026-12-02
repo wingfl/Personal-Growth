@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 
 /** 与 app/web.py 返回结构对应的最小类型集合（只声明页面用到的字段） */
+export type CapabilityTag = { name: string; count: number; avg_strength: number | null };
+
 export type ItemCard = {
   id: string;
   title: string;
@@ -11,6 +13,8 @@ export type ItemCard = {
   is_follow_up_needed: boolean;
   project_id: string | null;
   project_name: string | null;
+  /** 这条事项被确认到的能力（最多 3 项），带平均强度 */
+  capabilities?: CapabilityTag[];
 };
 
 export type ProjectCard = {
@@ -23,8 +27,15 @@ export type ProjectCard = {
   goal: string | null;
   start_date?: string | null;
   end_date?: string | null;
+  /** 事项的最早/最晚日期推出来的跨度（project.end_date 大多为空） */
+  span_start?: string | null;
+  span_end?: string | null;
   item_count: number;
+  /** 项目下的能力值（按证据条数取前三） */
+  capabilities?: CapabilityTag[];
   last_activity?: string | null;
+  /** 近 12 周每周事项数，用于项目卡上的迷你趋势 */
+  spark?: number[];
   updated_at?: string | null;
 };
 
@@ -54,6 +65,8 @@ export type Summary = {
   };
   recent_items: ItemCard[];
   active_projects: ProjectCard[];
+  /** 证据强度 1–5 各档条数 */
+  strength: number[];
   todos: {
     pending_proposals: number;
     items_missing_domain: number;
@@ -101,12 +114,75 @@ export type Profile = {
   target_position: string | null;
   city: string | null;
   summary: string | null;
+  years_of_experience: number | null;
+  current_salary: number | null;
+  expected_salary: number | null;
+};
+
+export type TargetRole = {
+  id: string;
+  name: string | null;
+  role_family: string | null;
+  city: string | null;
+  level: string | null;
+  keywords: string[];
+  is_primary: boolean;
+  is_active: boolean;
+  notes: string | null;
+};
+
+export type RoleFamily = { code: string; label: string };
+
+export type WorkHistory = {
+  id: string;
+  company: string | null;
+  title: string | null;
+  department: string | null;
+  employment_type: string;
+  city: string | null;
+  start_date: string | null;
+  end_date: string | null;
+  is_current: boolean;
+  salary: number | null;
+  salary_months: number;
+  summary: string | null;
+  achievements: string | null;
+  sort_order: number;
+  months: number | null;
+};
+
+export type CareerPayload = {
+  total: number;
+  items: WorkHistory[];
+  current: WorkHistory | null;
+};
+
+export type TargetRolesPayload = {
+  total: number;
+  items: TargetRole[];
+  role_families: RoleFamily[];
 };
 
 export type MixRow = { key: string; count: number };
 
+declare global {
+  interface Window {
+    /** 外壳启动时把访问令牌注入首页；浏览器里直接开页面时为空 */
+    __GROWTH_TOKEN__?: string;
+  }
+}
+
+/** 令牌由服务端注入到 index.html；没有就退回本地开发的老行为 */
+function authHeaders(): Record<string, string> {
+  const token = typeof window === "undefined" ? undefined : window.__GROWTH_TOKEN__;
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
 async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(path, { signal, headers: { Accept: "application/json" } });
+  const response = await fetch(path, {
+    signal,
+    headers: { Accept: "application/json", ...authHeaders() },
+  });
   if (!response.ok) {
     let detail = `${response.status} ${response.statusText}`;
     try {
@@ -152,7 +228,221 @@ export function useApi<T>(path: string): AsyncState<T> {
   return { data, error, loading, reload };
 }
 
-export const api = { get };
+async function send<T>(path: string, method: "POST" | "DELETE", body?: unknown): Promise<T> {
+  const response = await fetch(path, {
+    method,
+    headers: { "Content-Type": "application/json", Accept: "application/json", ...authHeaders() },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!response.ok) {
+    let detail = `${response.status} ${response.statusText}`;
+    try {
+      const payload = await response.json();
+      if (payload?.detail) detail = payload.detail;
+    } catch {
+      /* 非 JSON 错误体，保留状态码 */
+    }
+    throw new Error(detail);
+  }
+  return (await response.json()) as T;
+}
+
+export const api = {
+  get,
+  post: <T>(path: string, body?: unknown) => send<T>(path, "POST", body),
+  del: <T>(path: string) => send<T>(path, "DELETE"),
+};
+
+export type LlmPreset = { id: string; label: string; base_url: string; models: string[] };
+
+export type LlmSettings = {
+  path: string;
+  provider: string;
+  base_url: string;
+  model: string;
+  timeout: number;
+  max_tokens: number;
+  has_key: boolean;
+  key: string;
+  key_source: string | null;
+  key_store: string;
+  stored_key: boolean;
+  saved: boolean;
+  legacy_path: string;
+  legacy_has_key: boolean;
+};
+
+export type LlmPayload = { llm: LlmSettings; presets: LlmPreset[] };
+
+export type RoleTemplateSummary = {
+  file: string;
+  code: string;
+  tag: string;
+  version: string | null;
+  draft: boolean;
+  competencies: number;
+  activities: number;
+};
+
+export type RoleTemplatesPayload = {
+  total: number;
+  items: RoleTemplateSummary[];
+  dir: string;
+};
+
+export type RoleTemplateLevel = {
+  level: number;
+  anchor: string;
+  counter_example: string;
+};
+
+export type RoleTemplateCompetency = {
+  code: string;
+  name: string;
+  group?: string | null;
+  definition?: string | null;
+  levels: RoleTemplateLevel[];
+  evidence_rule?: string | null;
+};
+
+export type RoleTemplate = {
+  schema: number;
+  code: string;
+  tag: string;
+  version: string;
+  draft: boolean;
+  generated_at?: string;
+  identity: {
+    responsible_for: string[];
+    not_responsible_for: string[];
+    seniority_hint?: string;
+  };
+  activities: {
+    id: string;
+    name: string;
+    triggers?: string[];
+    outputs: string[];
+    counter_examples: string[];
+  }[];
+  competencies: RoleTemplateCompetency[];
+  scoring: {
+    aggregate: string;
+    min_evidence: number;
+    unknown_policy: string;
+    weights: Record<string, number>;
+    rule?: string;
+  };
+  sources?: Record<string, unknown>;
+  analysis?: Record<string, unknown>;
+};
+
+export type RoleTemplateDetail = {
+  template: RoleTemplate;
+  schema: { ok: boolean; problems: string[] };
+};
+
+export type RoleTemplateCheck = {
+  file: string;
+  code: string;
+  tag: string;
+  version: string | null;
+  draft: boolean;
+  ok: boolean;
+  schema: { ok: boolean; problems: string[] };
+  jd: {
+    total: number;
+    requirements: number;
+    skipped: boolean;
+    per_code: Record<string, { postings: number; quotes: { word: string }[] }>;
+    zero: string[];
+    zero_required: string[];
+    zero_declared: string[];
+    unmapped: { text: string }[];
+    unmapped_postings: { title?: string }[];
+    unmapped_ratio: number;
+  } | null;
+  history: {
+    per_code: Record<string, {
+      fact: number;
+      inferred: number;
+      avg_strength: number | null;
+      known: boolean;
+    }>;
+    uncalibrated: string[];
+  } | null;
+};
+
+export type RoleTemplateGenerated = {
+  code: string;
+  path: string | null;
+  drafted_by: string;
+  draft: boolean;
+  competencies: number;
+  activities: number;
+  problems: string[];
+  template: RoleTemplate;
+};
+
+export type DiagnoseReport = {
+  app: { version: string; python: string; platform: string };
+  paths: Record<string, string>;
+  config: LlmSettings & { schema: number; role_template: string | null };
+  secrets: { backend: string; path: string | null; service: string | null; names: string[] };
+  model: { path: string; version: string; entities: number; enums: number };
+  database: { path: string; exists: boolean };
+  migration: { needed: boolean; done: boolean };
+  mcp: {
+    available: boolean;
+    command: string;
+    runtime: Record<string, unknown> | null;
+    connected: boolean;
+    backend: string | null;
+  };
+  presets: LlmPreset[];
+};
+
+export type AgentLinkAgent = {
+  id: string;
+  label: string;
+  kind: string;
+  path: string;
+  exists: boolean;
+  writable: boolean;
+  linked: boolean;
+};
+
+export type AgentLinkStatus = {
+  ok: boolean;
+  error?: string;
+  agents: AgentLinkAgent[];
+  installed: string[];
+  linked: string[];
+  runtime: string;
+  running: boolean;
+  backend: string | null;
+  command: string;
+  primary: string;
+  snippet: string;
+  snippets: Record<string, string>;
+};
+
+export type AgentLinkResult = {
+  agent: string;
+  path: string;
+  state: "added" | "updated" | "already" | "dry_run";
+  backup: string;
+  snippet: string;
+  status?: AgentLinkStatus;
+};
+
+export type LlmTestResult = {
+  ok: boolean;
+  model: string;
+  base_url: string;
+  duration_ms: number;
+  usage: Record<string, number>;
+  reply: string;
+};
 
 export type CapabilityEvidence = {
   id: string;
@@ -180,6 +470,8 @@ export type Capability = {
   avg_strength: number | null;
   fact_avg_strength: number | null;
   last_evidence_at: string | null;
+  /** 强度 1–5 各有多少条证据 */
+  strength_hist: number[];
   months: { month: string; count: number; avg_strength: number | null }[];
   recent: CapabilityEvidence[];
 };
@@ -204,6 +496,8 @@ export type CapabilitiesPayload = {
   };
   categories: { name: string; capabilities: Capability[] }[];
   items: Capability[];
+  /** 近 8 个月（含无证据月份），形如 2026-04 */
+  month_axis: string[];
 };
 
 export type MarketTag = { tag: string; count: number };
@@ -212,6 +506,8 @@ export type MarketGroup = {
   role_family: string;
   keyword: string;
   postings: number;
+  salary_lo: number | null;
+  salary_hi: number | null;
   salary_samples: number;
   salary_p25: number | null;
   salary_p50: number | null;
@@ -255,12 +551,39 @@ export type SalaryBenchmark = {
   note: string;
 };
 
+export type SalaryPool = {
+  min: number | null;
+  max: number | null;
+  step: number | null;
+  salary: number | null;
+  samples: number;
+  bins: { from: number; to: number; count: number; ratio: number }[];
+};
+
+export type SalaryPoint = {
+  salary: number;
+  band: "low" | "mid" | "high";
+  title: string;
+  company: string;
+  city: string;
+};
+
+/** 能力的需求（高薪岗位占比）与供给（我的证据数） */
+export type AbilityFit = {
+  code: string;
+  name: string;
+  high_count: number;
+  high_share: number;
+  evidence: number;
+};
+
 export type MarketPayload = {
   generated_at: string;
   role: string;
   city: string;
   cities: string[];
   total_postings: number;
+  excluded: number;
   current_salary: number | null;
   expected_salary: number | null;
   salary_samples: number;
@@ -273,10 +596,112 @@ export type MarketPayload = {
   next_band_at: number | null;
   to_next_band: number | null;
   bands: SalaryBand[];
+  pool: SalaryPool;
+  salary_points: SalaryPoint[];
+  fit: AbilityFit[];
+  high_postings: number;
   gaps: CapabilityGap[];
   recommendations: CapabilityGap[];
   benchmarks: SalaryBenchmark[];
   groups: MarketGroup[];
   chain: string | null;
   caveat: string;
+};
+
+export type ReportPosition = {
+  salary: number | null;
+  expected_salary: number | null;
+  p25: number | null;
+  p50: number | null;
+  p75: number | null;
+  percentile: number | null;
+  band_name: string | null;
+  next_band_at: number | null;
+  to_next_band: number | null;
+  samples: number | null;
+  high_postings: number | null;
+  match: number | null;
+  verdict: string;
+};
+
+export type ReportGap = {
+  avg_strength?: number | null;
+  code: string;
+  name: string;
+  high_share: number;
+  high_count: number;
+  evidence: number;
+  score?: number;
+  examples: string[];
+};
+
+export type ReportStrength = {
+  code: string;
+  name: string;
+  count: number;
+  fact_count: number;
+  avg_strength: number | null;
+  last_at: string | null;
+  statement: string | null;
+  months: Record<string, number>;
+};
+
+export type ReportStep = {
+  title: string;
+  why: string;
+  action: string;
+  ref: Record<string, unknown>;
+};
+
+export type ReportTenure = {
+  company: string | null;
+  title: string | null;
+  start: string | null;
+  end: string | null;
+  is_current: boolean;
+  salary: number | null;
+  months: number | null;
+};
+
+export type ReportPayload = {
+  generated_at: string;
+  snapshot_id?: string;
+  scope: {
+    profile: {
+      name: string;
+      title: string | null;
+      city: string | null;
+      industry: string | null;
+      years: number | null;
+      current_salary: number | null;
+      expected_salary: number | null;
+      target_position: string | null;
+    };
+    role: {
+      id: string;
+      name: string | null;
+      family: string | null;
+      city: string | null;
+      level: string | null;
+      keywords: string[];
+      is_primary: boolean;
+    } | null;
+  };
+  position: ReportPosition;
+  gaps: ReportGap[];
+  strengths: ReportStrength[];
+  timeline: {
+    tenure: ReportTenure[];
+    months: { month: string; count: number }[];
+    milestones: { at: string | null; title: string; note: string; kind: string }[];
+    strongest_month: { month: string; count: number } | null;
+  };
+  next_steps: ReportStep[];
+  coverage: {
+    evidence: number;
+    capabilities: number;
+    months: number;
+    postings: number;
+    note: string;
+  };
 };

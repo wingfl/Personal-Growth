@@ -1,12 +1,14 @@
 // 招聘市场采集器入口：按目标方向 + 城市，每周拉一次岗位列表，落成 JSONL 供 app 侧 ingest。
 // 用法：
-//   node run.js --city 杭州 --city-code 080200 --roles "AI产品经理,产品设计,产品经理" --pages 3
+//   node run.js --city 杭州 --roles "产品经理,AI产品经理,数据产品经理" --pages 1
 //   node run.js --dry-run            # 只跑 1 页验证链路
 const fs = require("fs");
 const path = require("path");
 const { launch } = require("./lib/browser");
 const job51 = require("./adapters/51job");
 const boss = require("./adapters/boss");
+const liepin = require("./adapters/liepin");
+const zhaopin = require("./adapters/zhaopin");
 
 function parseArgs(argv) {
   const out = {};
@@ -38,7 +40,7 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   const city = args.city || "杭州";
   const cityCode = args["city-code"] || "080200";
-  const roles = (args.roles || "AI产品经理,产品设计,产品经理").split(",").map((s) => s.trim()).filter(Boolean);
+  const roles = (args.roles || "产品经理,AI产品经理,数据产品经理,B端产品经理,平台产品经理,系统产品经理,高级产品经理,SaaS产品经理,中台产品经理,ERP产品经理,游戏产品经理,工具产品经理").split(",").map((s) => s.trim()).filter(Boolean);
   const pages = Number(args.pages || 3);
   const pageSize = Number(args["page-size"] || 50);
   const delayMs = Number(args.delay || 2500);
@@ -46,7 +48,7 @@ async function main() {
   const sinceDays = Number(args["since-days"] || 0);
   const platform = String(args.platform || "51job");
   const profile = args.profile ? path.resolve(process.cwd(), args.profile) : path.join(__dirname, "..", "data", "browser-profile");
-  const adapter = platform === "boss" ? boss : job51;
+  const adapter = { boss, liepin, zhaopin, "51job": job51 }[platform] || job51;
   const headless = !args.show;
   const outDir = path.resolve(__dirname, "..", "data", "market", "raw", weekTag());
   fs.mkdirSync(outDir, { recursive: true });
@@ -54,17 +56,20 @@ async function main() {
   const log = (msg) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${msg}`);
   log(`采集开始：${roles.join(" / ")} @ ${city}（${cityCode}），每方向 ${dryRun ? 1 : pages} 页`);
 
-  const browser = await launch({ headless, profile: platform === "boss" ? profile : "" });
+  const plainHttp = platform === "liepin" || platform === "zhaopin";
+  const browser = plainHttp ? null : await launch({ headless, profile: platform === "boss" ? profile : "" });
   const byId = new Map();
   const meta = { week: weekTag(), city, city_code: cityCode, platform, roles, pages: dryRun ? 1 : pages, started_at: new Date().toISOString(), sources: {} };
 
-  let session = await adapter.openSession(browser, { keyword: roles[0], cityCode });
+  let session = plainHttp
+    ? await adapter.openSession()
+    : await adapter.openSession(browser, { keyword: roles[0], cityCode, interactive: !headless, log });
   try {
     for (const role of roles) {
       log(`方向：${role}`);
       let res;
       try {
-        res = await adapter.collectKeyword(session, { keyword: role, cityCode, pages: dryRun ? 1 : pages, pageSize, delayMs, log });
+        res = await adapter.collectKeyword(session, { keyword: role, city, cityCode, pages: dryRun ? 1 : pages, pageSize, delayMs, log });
       } catch (err) {
         log(`  方向失败：${String(err).slice(0, 120)}`);
         meta.sources[role] = { total: null, pages: 0, fetched: 0, error: String(err).slice(0, 200) };
@@ -74,9 +79,11 @@ async function main() {
         // 偶尔会碰上会话失效：换一个新页面再试（旧页面不再复用）
         log("  该方向返回 0 条，重开会话后重试一次");
         const old = session;
-        session = await adapter.openSession(browser, { keyword: role, cityCode });
-        await old.close().catch(() => {});
-        res = await adapter.collectKeyword(session, { keyword: role, cityCode, pages: dryRun ? 1 : pages, pageSize, delayMs, log });
+        session = plainHttp
+          ? session
+          : await adapter.openSession(browser, { keyword: role, cityCode, interactive: !headless, log });
+        if (old && old.close) await old.close().catch(() => {});
+        res = await adapter.collectKeyword(session, { keyword: role, city, cityCode, pages: dryRun ? 1 : pages, pageSize, delayMs, log });
       }
       meta.sources[role] = { total: res.total, pages: res.pages, fetched: res.items.length };
       for (const item of res.items) {
@@ -90,8 +97,8 @@ async function main() {
       await new Promise((r) => setTimeout(r, 2500));
     }
   } finally {
-    await session.close().catch(() => {});
-    await browser.close();
+    if (session && session.close) await session.close().catch(() => {});
+    if (browser) await browser.close();
   }
 
   let items = Array.from(byId.values());
