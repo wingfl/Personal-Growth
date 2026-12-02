@@ -30,15 +30,18 @@ function SalaryStrip({ data }: { data: MarketPayload }) {
   return (
     <div className="mt-6">
       <EChart option={salaryPointOption(data)} height={220} />
-      <div className="mt-2 flex flex-wrap items-baseline justify-between gap-2 text-sm text-muted-foreground">
-        <span>一个点是一个岗位</span>
+      <div className="mt-2 flex flex-wrap items-baseline justify-end gap-2 text-sm text-muted-foreground">
         <span className="num">
           低位 {money(data.p25)} · 中位 {money(data.p50)} · 高位 {money(data.p75)}
         </span>
       </div>
-      <p className="mt-2 text-xs text-muted-foreground">
-        浅紫=低位档，紫=中位档，绿=高位档。三条虚线是低位 / 中位 / 高位，红色那条是你。
-      </p>
+      <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-2xs text-muted-foreground">
+        <span className="flex items-center gap-1.5"><i className="h-2 w-2 rounded-full" style={{ background: "#a5b4fc" }} />低位档</span>
+        <span className="flex items-center gap-1.5"><i className="h-2 w-2 rounded-full" style={{ background: "#4f46e5" }} />中位档</span>
+        <span className="flex items-center gap-1.5"><i className="h-2 w-2 rounded-full" style={{ background: "#0d9488" }} />高位档</span>
+        <span className="flex items-center gap-1.5"><i className="inline-block w-4 border-t border-dashed" style={{ borderColor: "rgba(113,113,122,.7)" }} />分位线</span>
+        <span className="flex items-center gap-1.5"><i className="inline-block w-4 border-t-2" style={{ borderColor: "#f43f5e" }} />我</span>
+      </div>
     </div>
   );
 }
@@ -165,9 +168,8 @@ export function Market() {
             <div>
               <CardTitle className="flex items-center gap-2">
                 <TrendingUp className="h-4 w-4 text-primary" />
-                市场要什么，我到哪了
+                市场要求
               </CardTitle>
-              <CardDescription>横轴是市场要求，纵轴是我的能力值。</CardDescription>
             </div>
           </CardHeader>
           <CardContent className="pt-0">

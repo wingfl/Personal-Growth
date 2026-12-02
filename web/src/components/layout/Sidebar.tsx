@@ -78,11 +78,6 @@ function SidebarBody({ onNavigate }: { onNavigate?: () => void }) {
           </div>
         ))}
       </nav>
-      <div className="mt-auto px-2 text-2xs leading-5 text-muted-foreground">
-        数据来自本地 SQLite
-        <br />
-        写操作在设置页
-      </div>
     </>
   );
 }

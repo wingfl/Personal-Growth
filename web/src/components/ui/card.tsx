@@ -14,7 +14,7 @@ Card.displayName = "Card";
 
 const CardHeader = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
   ({ className, ...props }, ref) => (
-    <div ref={ref} className={cn("flex items-start justify-between gap-3 px-6 pt-6", className)} {...props} />
+    <div ref={ref} className={cn("flex items-start justify-between gap-3 px-6 pt-4 pb-2", className)} {...props} />
   ),
 );
 CardHeader.displayName = "CardHeader";

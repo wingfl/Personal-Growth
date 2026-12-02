@@ -51,7 +51,7 @@ export function Capabilities() {
           <Card>
             <CardHeader>
               <div>
-                <CardTitle>市场要什么，我到哪了</CardTitle>
+                <CardTitle>市场要求</CardTitle>
               </div>
             </CardHeader>
             <CardContent className="pt-0">

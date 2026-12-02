@@ -427,8 +427,10 @@ export function fitQuadrantOption(fit: MarketPayload["fit"], strengthOf: Record<
 
   return {
     tooltip: {
-      formatter: (params: { value: number[]; name: string }) =>
-        `${params.name}<br/>高薪岗位要求 ${params.value[0]}%<br/>我的能力值 ${params.value[1].toFixed(1)} / 5`,
+      formatter: (params: { name: string; data: { raw: number[] } }) => {
+        const raw = params.data?.raw ?? params.data as unknown as number[];
+        return `${params.name}<br/>高薪岗位要求 ${raw[0]}%<br/>我的能力值 ${Number(raw[1]).toFixed(1)} / 5`;
+      },
     },
     grid: { left: 52, right: 20, top: 34, bottom: 44, containLabel: false },
     xAxis: {
@@ -459,9 +461,14 @@ export function fitQuadrantOption(fit: MarketPayload["fit"], strengthOf: Record<
       {
         type: "scatter",
         symbolSize: 12,
-        data: points.map((point) => ({
+        data: points.map((point, index) => ({
           name: point.name,
-          value: [point.high_share, strengthOf[point.code] ?? 0],
+          raw: [point.high_share, strengthOf[point.code] ?? 0],
+          // 同值点位加微小错位，避免完全重叠；提示框仍显示真实值。
+          value: [
+            point.high_share + Math.sin(index * 2.399963) * 0.9,
+            (strengthOf[point.code] ?? 0) + Math.cos(index * 1.618034) * 0.07,
+          ],
         })),
         itemStyle: { color: "#4f46e5", opacity: 0.85 },
         label: { show: true, formatter: "{b}", position: "right", fontSize: 11, color: "#71717a" },
