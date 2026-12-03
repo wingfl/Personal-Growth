@@ -32,6 +32,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
 from . import __version__
+from . import ai_insight
 from . import analysis_ai
 from . import agent_link as agent_link_module
 from . import config as config_module
@@ -780,6 +781,7 @@ class Api:
             "items": rows,
             "month_axis": month_axis,
             "demand": self._capability_demand(),
+            "ai": ai_insight.latest(self.store, "capability"),
         }
 
     def _capability_demand(self):
@@ -833,8 +835,8 @@ class Api:
             "recommendations": data["recommendations"],
             "benchmarks": data["benchmarks"],
             "chain": playbook(role)[0] if role else None,
-            "caveat": "样本来自公开招聘列表（含智联 JD 正文）；薪资按岗位写明的区间统计，不含年终奖口径差异。"
-                      "「要求」由标题、标签、学历、经验折算，不等同于岗位硬门槛。",
+            "caveat": "样本来自公开招聘列表（含智联 JD 正文）；薪资按岗位写明的区间统计，不含年终奖口径差异。",
+            "ai": ai_insight.latest(self.store, "market"),
         }
 
     def capability(self, capability_id):
@@ -1057,9 +1059,10 @@ class Api:
                         "weights": entry.get("weights") if isinstance(
                             entry.get("weights"), dict) else {},
                         "watch": entry.get("watch") if isinstance(entry.get("watch"), dict) else {},
-                        "lens": entry.get("lens") if isinstance(entry.get("lens"), dict) else {},
+                        "lens": str(entry.get("lens") or ""),
                         "questions": entry.get("questions") if isinstance(
                             entry.get("questions"), dict) else {},
+                        "misread": str(entry.get("misread") or ""),
                         "version": entry.get("version") or 1,
                     }
         return None
@@ -1090,6 +1093,7 @@ class Api:
             "weights": template.get("weights") or analysis.get("weights") or {},
             "watch": template.get("watch") or analysis.get("watch") or {},
             "lens": template.get("lens") or analysis.get("lens") or "",
+            "misread": template.get("misread") or analysis.get("misread") or "",
             "questions": template.get("questions") or analysis.get("questions") or {},
             "version": _version_number(template.get("version")),
         })
@@ -1427,6 +1431,23 @@ def _admin_history(store):
     return {"total": len(items), "items": items}
 
 
+def _admin_insights(store):
+    """能力画像/市场分析推理快照状态：版本、模型、生成时间。"""
+    items = []
+    for kind, label in (("capability", "能力画像"), ("market", "市场分析")):
+        snap = ai_insight.latest(store, kind)
+        items.append({
+            "kind": kind,
+            "label": label,
+            "status": (snap or {}).get("status") or "empty",
+            "headline": (snap or {}).get("headline") or "",
+            "prompt_version": (snap or {}).get("prompt_version"),
+            "model": (snap or {}).get("model") or "",
+            "generated_at": (snap or {}).get("generated_at"),
+        })
+    return {"items": items}
+
+
 def _admin_payload(api):
     """管理页聚合数据：提示词/模板/历史/设置/检索后端。"""
     from . import websearch
@@ -1442,6 +1463,7 @@ def _admin_payload(api):
                                     ("搜狗", "DuckDuckGo", "SearXNG"))
         ],
         "role_tags": [row.get("tag") for row in templates if row.get("tag")],
+        "insights": _admin_insights(api.store),
     }
 
 
@@ -1662,6 +1684,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": "invalid", "detail": str(exc)}, 400)
         except analysis_ai.AnalysisError as exc:
             return self._json({"error": "analysis_failed", "detail": str(exc)}, 502)
+        except ai_insight.InsightError as exc:
+            return self._json({"error": "insight_failed", "detail": str(exc)}, 502)
         except Exception as exc:  # noqa: BLE001 - 本地单用户，返回可读错误更重要
             return self._json({"error": "internal_error", "detail": str(exc)}, 500)
 
@@ -1735,6 +1759,16 @@ class Handler(BaseHTTPRequestHandler):
                     patch["search_backend"] = backend
                 return _save_admin_settings(patch)
             return self._write(save_search)
+        if path == "/api/insight/run":
+            def run_insight():
+                body = self._body()
+                kind = str(body.get("kind") or "").strip()
+                if kind not in ai_insight.PROMPTS:
+                    raise ValueError("kind 只能是 capability / market")
+                city = body.get("city") or None
+                return ai_insight.generate(api.store, kind, city=city)
+
+            return self._write(run_insight)
         if path == "/api/agent-link":
             return self._write(lambda: agent_link_install(self._body()))
         return self._json({"error": "not found", "path": path}, 404)

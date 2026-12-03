@@ -302,7 +302,7 @@ export function Archive() {
                                   style={{ width: `${(row.count / Math.max(projectDetail.data!.item_count, 1)) * 100}%` }}
                                 />
                               </div>
-                              <span className="w-24 shrink-0 text-muted-foreground">
+                              <span className="whitespace-nowrap text-muted-foreground">
                                 {TYPE_LABEL[row.key] ?? row.key}
                               </span>
                               <span className="num w-6 text-right">{row.count}</span>

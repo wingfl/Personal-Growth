@@ -112,7 +112,7 @@ class NormalizeTest(unittest.TestCase):
         self.assertEqual(out["dimensions"], ["PU3", "CG1"])
         self.assertAlmostEqual(out["weights"]["CG1"], 0.7)
         self.assertEqual(out["watch"]["PU3"], "看指标闭环")
-        self.assertEqual(out["questions"]["where"], "看场景定义")
+        self.assertEqual(out["questions"]["positioning"], "看场景定义")
 
     def test_normalize_new_narrative(self):
         out = _normalize(json.loads(analysis_reply()), template={"tag": "AI 产品经理"})

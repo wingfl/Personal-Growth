@@ -1,60 +1,55 @@
-import { BriefcaseBusiness, Crosshair, MapPin, Sparkles, TrendingUp } from "lucide-react";
+import { BriefcaseBusiness, Crosshair, MapPin, Sparkles } from "lucide-react";
 import { useApi } from "@/lib/api";
-import type { CapabilityGap, CapabilitiesPayload, MarketPayload, MarketTag, SalaryBenchmark } from "@/lib/api";
+import type { MarketPayload, MarketInsight, SalaryBenchmark } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { EChart } from "@/components/charts/EChart";
-import { ErrorState, PageSkeleton } from "@/components/ui/states";
-import { bandHeatOption, fitQuadrantOption, salaryPointOption } from "@/lib/charts";
-import { cn } from "@/lib/utils";
-
-const FAMILY: Record<string, string> = {
-  product: "产品",
-  design: "设计",
-  engineering: "研发",
-  qa: "测试",
-  operations: "运营",
-  management: "管理",
-  other: "其他",
-};
+import { EmptyState, ErrorState, PageSkeleton } from "@/components/ui/states";
+import { aiDirectionOption, aiLadderOption } from "@/lib/charts";
 
 const money = (value: number | null | undefined) =>
   value == null ? "—" : `¥${Math.round(value).toLocaleString()}`;
 
-/** 薪资散点：一个岗位一个点。原来的 14 格色带是「区间覆盖计数」，看起来像分布，其实不是。 */
-function SalaryStrip({ data }: { data: MarketPayload }) {
-  const points = data.salary_points ?? [];
-  if (!points.length) {
-    return <p className="text-sm text-muted-foreground">还没有写明薪资的岗位样本。</p>;
-  }
+/** 薪资阶梯：模型判断的三档区间，红线上是我的薪资。 */
+function AiSalary({ ai, current }: { ai: MarketInsight; current: number | null }) {
+  const ladder = ai.salary_ladder ?? [];
+  if (!ladder.length) return null;
   return (
     <div className="mt-6">
-      <EChart option={salaryPointOption(data)} height={220} />
-      <div className="mt-2 flex flex-wrap items-baseline justify-end gap-2 text-sm text-muted-foreground">
-        <span className="num">
-          低位 {money(data.p25)} · 中位 {money(data.p50)} · 高位 {money(data.p75)}
-        </span>
-      </div>
-      <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-2xs text-muted-foreground">
-        <span className="flex items-center gap-1.5"><i className="h-2 w-2 rounded-full" style={{ background: "#a5b4fc" }} />低位档</span>
-        <span className="flex items-center gap-1.5"><i className="h-2 w-2 rounded-full" style={{ background: "#4f46e5" }} />中位档</span>
-        <span className="flex items-center gap-1.5"><i className="h-2 w-2 rounded-full" style={{ background: "#0d9488" }} />高位档</span>
-        <span className="flex items-center gap-1.5"><i className="inline-block w-4 border-t border-dashed" style={{ borderColor: "rgba(113,113,122,.7)" }} />分位线</span>
-        <span className="flex items-center gap-1.5"><i className="inline-block w-4 border-t-2" style={{ borderColor: "#f43f5e" }} />我</span>
+      <EChart option={aiLadderOption(ladder, current)} height={200} />
+      <div className="mt-3 space-y-1.5">
+        {ladder.map((row) => (
+          <div key={row.key} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
+            <span className="whitespace-nowrap font-medium">{row.name}</span>
+            <span className="num shrink-0 tabular-nums text-muted-foreground">
+              {money(row.from)} – {money(row.to)}
+            </span>
+            <span className="text-foreground/80">{row.judgement}</span>
+          </div>
+        ))}
       </div>
     </div>
   );
 }
 
-function Tags({ tags }: { tags: MarketTag[] }) {
-  if (!tags.length) return null;
+/** 方向格局：模型挑的方向，每个方向一条薪资区间。 */
+function AiDirections({ ai }: { ai: MarketInsight }) {
+  const directions = ai.directions ?? [];
+  if (!directions.length) return null;
   return (
-    <div className="flex flex-wrap gap-1.5">
-      {tags.slice(0, 8).map((t) => (
-        <Badge key={t.tag} variant="muted" className="font-normal">
-          {t.tag}
-        </Badge>
-      ))}
+    <div className="space-y-3">
+      <EChart option={aiDirectionOption(directions)} height={40 + 34 * directions.length} />
+      <div className="space-y-1.5">
+        {directions.map((row) => (
+          <div key={row.name} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
+            <span className="whitespace-nowrap font-medium">{row.name}</span>
+            <span className="num shrink-0 tabular-nums text-muted-foreground">
+              {money(row.salary_from)} – {money(row.salary_to)}
+            </span>
+            <span className="text-foreground/80">{row.judgement}</span>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
@@ -83,7 +78,6 @@ function Benchmarks({ items }: { items: SalaryBenchmark[] }) {
           <div className="mt-1 text-xs text-muted-foreground">
             {item.source || "未注明来源"}
             {item.as_of ? ` · ${item.as_of}` : ""}
-            {item.sample_size ? ` · 样本 ${item.sample_size}` : ""}
           </div>
         </div>
       ))}
@@ -91,37 +85,68 @@ function Benchmarks({ items }: { items: SalaryBenchmark[] }) {
   );
 }
 
-function GapNote({ gap, total, rank }: { gap: CapabilityGap; total: number; rank: number }) {
+/** 模型推理出的市场判断：门槛、我的位置、差距与下一步，每条都带判断和动作。 */
+function AiAnalysis({ ai }: { ai: MarketInsight }) {
   return (
-    <div>
-      <div className="flex items-center gap-2">
-        <Badge>{rank}</Badge>
-        <span className="text-lg font-medium">{gap.name}</span>
-      </div>
-      <div className="mt-2 text-sm text-muted-foreground">
-        高薪岗位 {gap.high_share}%（{gap.high_count} / {total} 条）要求它。
-      </div>
-      {gap.examples.length ? (
-        <div className="mt-1 text-xs text-muted-foreground">例如：{gap.examples.slice(0, 2).join("、")}</div>
-      ) : null}
+    <div className="space-y-4">
+      <Card className="border-primary/30">
+        <CardHeader className="pb-3">
+          <div className="flex items-center gap-2 text-xs font-medium text-primary">
+            <Sparkles className="h-3.5 w-3.5" />
+            AI 判断
+            {ai.prompt_version ? <span className="text-muted-foreground">· 提示词 v{ai.prompt_version}</span> : null}
+          </div>
+          <CardTitle className="mt-1 text-xl">{ai.headline}</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div>
+            <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">岗位门槛</div>
+            <p className="mt-1 text-sm leading-7 text-foreground/90">{ai.threshold}</p>
+          </div>
+          <div>
+            <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">我的位置</div>
+            <p className="mt-1 text-sm leading-7 text-foreground/90">{ai.position}</p>
+          </div>
+          {ai.salary_judgement ? (
+            <div>
+              <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">薪资判断</div>
+              <p className="mt-1 text-sm leading-7 text-foreground/90">{ai.salary_judgement}</p>
+            </div>
+          ) : null}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader className="pb-3">
+          <CardTitle className="text-lg">差距与下一步</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          {ai.gaps.length ? ai.gaps.map((gap) => (
+            <div key={gap.code || gap.name} className="rounded-lg border border-border p-3">
+              <div className="flex items-baseline gap-2">
+                <Badge variant="outline">{gap.priority}</Badge>
+                <span className="font-medium">{gap.name}</span>
+              </div>
+              {gap.analysis ? <p className="mt-2 text-sm text-muted-foreground">{gap.analysis}</p> : null}
+              {gap.action ? (
+                <p className="mt-1.5 text-sm text-foreground/90"><span className="text-primary">下一步：</span>{gap.action}</p>
+              ) : null}
+            </div>
+          )) : (
+            <p className="text-sm text-muted-foreground">暂时没有需要补的差距。</p>
+          )}
+        </CardContent>
+      </Card>
     </div>
   );
 }
 
 export function Market() {
   const { data, error, loading, reload } = useApi<MarketPayload>("/api/market");
-  const caps = useApi<CapabilitiesPayload>("/api/capabilities");
-  const strengthOf: Record<string, number | null> = {};
-  for (const item of caps.data?.items ?? []) strengthOf[item.code] = item.avg_strength;
 
   if (loading) return <PageSkeleton />;
   if (error) return <ErrorState message={error} onRetry={reload} />;
   if (!data) return null;
-
-  const recommendations = data.recommendations ?? [];
-  const groups = data.groups ?? [];
-  const fit = data.fit ?? [];
-  const bands = data.bands ?? [];
 
   return (
     <div className="space-y-6">
@@ -129,93 +154,45 @@ export function Market() {
         <h1 className="text-2xl font-semibold tracking-tight">市场定位</h1>
         <p className="mt-2 text-muted-foreground">
           {data.city || "全部城市"} · 互联网软件产品岗
-          {data.excluded ? `（另有 ${data.excluded} 个不对口的岗位已排除）` : ""}。
         </p>
       </header>
+
+      {data.ai && data.ai.headline ? (
+        <AiAnalysis ai={data.ai} />
+      ) : (
+        <Card className="p-6">
+          <EmptyState
+            title="还没有 AI 判断"
+            description="到「分析管理 → AI 洞察」点一次「重新生成市场分析」，模型会读完岗位样本和你的能力证据给出判断。"
+            icon={<Sparkles className="h-6 w-6" />}
+          />
+        </Card>
+      )}
 
       <Card>
         <CardHeader>
           <div>
             <CardTitle className="flex items-center gap-2">
               <Crosshair className="h-4 w-4 text-primary" />
-              我的位置
+              我在哪一档
             </CardTitle>
-            <CardDescription>按 JD 写明的薪资范围，不是行业报告。</CardDescription>
+            <CardDescription>模型按样本判断的三档薪资区间，红线是我的当前月薪。</CardDescription>
           </div>
         </CardHeader>
         <CardContent>
           <div className="flex flex-wrap items-baseline gap-3">
             <span className="text-3xl font-semibold tabular-nums">{money(data.current_salary)}</span>
             <span className="text-muted-foreground">当前月薪</span>
-            {data.percentile != null ? (
+            {data.ai?.position_percent != null ? (
               <Badge variant="muted" className="font-normal">
-                有 {Math.round(data.percentile)}% 的岗位薪资下限低于这个数
-              </Badge>
-            ) : null}
-            {data.band_name ? (
-              <Badge variant="muted" className="font-normal">
-                当前档位：{data.band_name}
+                比我高的岗位只有 {100 - Math.round(data.ai.position_percent)}%
               </Badge>
             ) : null}
           </div>
-          <SalaryStrip data={data} />
-        </CardContent>
-      </Card>
-
-      <div className="grid gap-6 lg:grid-cols-3">
-        <Card className="lg:col-span-2">
-          <CardHeader>
-            <div>
-              <CardTitle className="flex items-center gap-2">
-                <TrendingUp className="h-4 w-4 text-primary" />
-                市场要求
-              </CardTitle>
-            </div>
-          </CardHeader>
-          <CardContent className="pt-0">
-            {fit.length ? (
-              <EChart option={fitQuadrantOption(fit, strengthOf)} height={380} />
-            ) : (
-              <p className="text-sm text-muted-foreground">还没有足够的岗位样本或能力值。</p>
-            )}
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <div>
-              <CardTitle className="flex items-center gap-2">
-                <Sparkles className="h-4 w-4 text-primary" />
-                先补这两项
-              </CardTitle>
-            </div>
-          </CardHeader>
-          <CardContent className="space-y-5">
-            {recommendations.length ? (
-              recommendations.map((gap, index) => (
-                <GapNote key={gap.code} gap={gap} total={data.high_postings || 0} rank={index + 1} />
-              ))
-            ) : (
-              <p className="text-sm text-muted-foreground">样本还不够，暂时算不出建议。</p>
-            )}
-          </CardContent>
-        </Card>
-      </div>
-
-      <Card>
-        <CardHeader>
-          <div>
-            <CardTitle className="flex items-center gap-2">
-              <BriefcaseBusiness className="h-4 w-4 text-primary" />
-              能力 × 薪资档
-            </CardTitle>
-          </div>
-        </CardHeader>
-        <CardContent className="pt-0">
-          {bands.length ? (
-            <EChart option={bandHeatOption(bands)} height={380} />
+          {data.ai ? (
+            <AiSalary ai={data.ai} current={data.current_salary} />
           ) : (
-            <p className="text-sm text-muted-foreground">还没有足够的分档样本。</p>
+            <p className="mt-4 text-sm text-muted-foreground">生成一次市场分析后，这里给出薪资阶梯判断。</p>
           )}
         </CardContent>
       </Card>
@@ -224,32 +201,23 @@ export function Market() {
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <MapPin className="h-4 w-4 text-primary" />
-            按方向看样本
+            往哪个方向走
           </CardTitle>
+          <CardDescription>模型挑出来的方向，以及我在每个方向的匹配度。</CardDescription>
         </CardHeader>
-        <CardContent className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {groups.map((group) => (
-            <div key={`${group.role_family}-${group.keyword}`} className="rounded-lg border border-border p-4">
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="truncate font-medium">{group.keyword || FAMILY[group.role_family]}</span>
-                <span className="whitespace-nowrap text-sm text-muted-foreground">{group.postings} 条</span>
-              </div>
-              <div className="mt-1 text-sm tabular-nums">
-                {money(group.salary_lo)} – {money(group.salary_hi)}
-              </div>
-              <div className="mt-3">
-                <Tags tags={group.top_tags} />
-              </div>
-            </div>
-          ))}
-          {!groups.length ? <p className="text-sm text-muted-foreground">还没有岗位样本。</p> : null}
+        <CardContent>
+          {data.ai && (data.ai.directions ?? []).length ? (
+            <AiDirections ai={data.ai} />
+          ) : (
+            <p className="text-sm text-muted-foreground">生成一次市场分析后，这里给出方向判断。</p>
+          )}
         </CardContent>
       </Card>
 
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
-            <MapPin className="h-4 w-4 text-primary" />
+            <BriefcaseBusiness className="h-4 w-4 text-primary" />
             行业报告口径
           </CardTitle>
           <CardDescription>公开发布的薪资口径，作参照。</CardDescription>
@@ -258,8 +226,6 @@ export function Market() {
           <Benchmarks items={data.benchmarks ?? []} />
         </CardContent>
       </Card>
-
-      <p className={cn("text-sm text-muted-foreground")}>{data.caveat}</p>
     </div>
   );
 }

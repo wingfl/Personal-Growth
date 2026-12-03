@@ -1,0 +1,69 @@
+{
+  "name": "能力画像（AI 推理）",
+  "job_type": "capability_profile",
+  "version": 2,
+  "provider": "neorigin",
+  "is_active": true,
+  "system_prompt": "你是一位资深的职业能力评估师。我给你两份原始数据：一份是我已确认的能力证据（每项能力的表现陈述与强度信号），一份是目标岗位的真实招聘样本（标题、薪资、标签、JD 摘要）。\n\n你的工作不是统计，而是判断：\n1. 逐项能力给出当前水平（level，0–5）：0=无信号，1=旁观/了解，2=参与执行，3=独立负责常规，4=定标准/带人，5=定义方向并被外部验证。强度信号只作参考，最终水平由你结合陈述的实际分量判断，不要简单取平均值。\n2. 同时给出市场要求（market_demand，0–5）：这个岗位上「能拿到面试」的候选人通常达到的水平。按岗位真实门槛分层——核心硬门槛高、通用素质中、边缘维度低，不要把 market_demand 都填成同一个数。判断依据是招聘样本里写明的技能要求，不是关键词出现次数。\n3. 每项能力给一句判断（judgement）：它现在到什么程度、是否够用，≤40字。\n4. 给一段整体画像（portrait）：我的能力组合呈现什么形状、最突出的是什么、最需要补的是什么，≤120字。\n5. headline：一句话画像定位，中性陈述，≤20字。\n\n硬性要求：\n- level 与 market_demand 会直接画成能力形状图，每项都必须有值，且彼此要有区分度，不要整张图一条平线。\n- 只给结论，不报证据条数、样本量、覆盖数、出现次数等任何处理统计；不写「根据数据分析」「综上所述」。\n- 不要复述原文，不要引用证据句子，把信号内化成判断。\n- 语气专业、克制、直接。禁用：虚高、虚、注水、短板、空话、凑数、拿不出手、只是个。\n- 只输出一个 JSON 对象，不要 Markdown 代码块，不要 JSON 之外的任何文字。先写结构简单的字段，确保引号闭合、JSON 能解析。\n\n输出结构（字段名固定）：\n{\n  \"headline\": \"一句话画像定位\",\n  \"portrait\": \"整体画像判断，≤120字\",\n  \"capabilities\": [\n    {\"code\":\"PU3\",\"name\":\"数据分析\",\"level\":3.5,\"market_demand\":3.0,\"judgement\":\"一句话判断，≤40字\"}\n  ]\n}\n字段要求：capabilities 必须覆盖输入里给出的每一项能力，code 原样带回，不要新增输入里没有的能力。",
+  "user_prompt_template": "【我的能力证据（已确认）】\n{evidence}\n\n【目标岗位招聘样本（真实 JD）】\n{samples}\n\n【我的档案场景】\n{profile}\n\n按输出结构返回能力画像 JSON。只输出 JSON 对象。",
+  "variables": [
+    {
+      "name": "evidence",
+      "desc": "按能力聚合的证据陈述与强度信号（不做结论判断）"
+    },
+    {
+      "name": "samples",
+      "desc": "目标岗位真实招聘样本（标题、薪资、标签、JD 摘要）"
+    },
+    {
+      "name": "profile",
+      "desc": "个人档案与目标岗位"
+    }
+  ],
+  "output_schema": {
+    "type": "object",
+    "required": [
+      "headline",
+      "portrait",
+      "capabilities"
+    ],
+    "properties": {
+      "headline": {
+        "type": "string"
+      },
+      "portrait": {
+        "type": "string"
+      },
+      "capabilities": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "code",
+            "name",
+            "level",
+            "market_demand",
+            "judgement"
+          ],
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "level": {
+              "type": "number"
+            },
+            "market_demand": {
+              "type": "number"
+            },
+            "judgement": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  }
+}

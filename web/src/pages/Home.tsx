@@ -18,7 +18,14 @@ export function Home() {
   if (caps.error) return <ErrorState message={caps.error} onRetry={caps.reload} />;
   if (!caps.data) return null;
 
-  const items = [...caps.data.items].sort((a, b) => (b.avg_strength ?? 0) - (a.avg_strength ?? 0));
+  const aiCaps = caps.data.ai?.capabilities ?? [];
+  const items = aiCaps.length
+    ? [...aiCaps]
+        .sort((a, b) => b.level - a.level)
+        .map((cap) => ({ code: cap.code, name: cap.name, value: cap.level as number | null }))
+    : [...caps.data.items]
+        .sort((a, b) => (b.avg_strength ?? 0) - (a.avg_strength ?? 0))
+        .map((item) => ({ code: item.code, name: item.name, value: item.avg_strength }));
   const top = projects.data?.items
     .filter((project) => (project.capabilities ?? []).length > 0)
     .slice(0, 9) ?? [];
@@ -28,6 +35,11 @@ export function Home() {
       <Card>
         <CardHeader>
           <CardTitle className="text-base">能力值</CardTitle>
+          {caps.data.ai?.headline ? (
+            <Badge variant="info" className="font-normal">
+              AI 判断 · 提示词 v{caps.data.ai.prompt_version}
+            </Badge>
+          ) : null}
           <Button asChild variant="ghost" size="sm">
             <Link to="/capabilities">
               能力画像 <ArrowRight className="h-3.5 w-3.5" />
@@ -42,11 +54,11 @@ export function Home() {
                 <div className="h-2 flex-1 overflow-hidden rounded-full bg-muted">
                   <div
                     className="h-full rounded-full bg-primary/75"
-                    style={{ width: `${((item.avg_strength ?? 0) / 5) * 100}%` }}
+                    style={{ width: `${((item.value ?? 0) / 5) * 100}%` }}
                   />
                 </div>
                 <span className="num w-9 shrink-0 text-right text-sm font-medium">
-                  {item.avg_strength == null ? "—" : item.avg_strength.toFixed(1)}
+                  {item.value == null ? "—" : item.value.toFixed(1)}
                 </span>
               </div>
             ))}
@@ -87,9 +99,6 @@ export function Home() {
                         className="rounded bg-primary-weak px-1.5 py-0.5 text-2xs"
                       >
                         {cap.name}
-                        <span className="num ml-1 font-medium">
-                          {cap.avg_strength == null ? "—" : cap.avg_strength.toFixed(1)}
-                        </span>
                       </span>
                     ))}
                   </div>

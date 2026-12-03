@@ -6,7 +6,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Badge } from "@/components/ui/badge";
 import { ErrorState, PageSkeleton } from "@/components/ui/states";
 import { EChart } from "@/components/charts/EChart";
-import { aiGapOption, aiScoreOption, gapPercent } from "@/lib/charts";
+import { aiPositionOption, gapPercent } from "@/lib/charts";
 
 export function Report() {
   return (
@@ -140,33 +140,23 @@ function AiReport({ data }: { data: AiReportPayload | null }) {
         </CardContent>
       </Card>
 
-      <div className="grid gap-5 lg:grid-cols-2">
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">我的水平 vs 市场门槛</CardTitle>
-            <ArrowUpRight className="h-4 w-4 text-muted-foreground" aria-hidden />
-          </CardHeader>
-          <CardContent>
-            <EChart
-              option={aiScoreOption(data.scores)}
-              height={Math.max(200, data.scores.length * 46)}
-            />
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">差多少</CardTitle>
-            <span className="text-xs text-muted-foreground">红=不足 · 绿=超出</span>
-          </CardHeader>
-          <CardContent>
-            <EChart
-              option={aiGapOption(data.scores)}
-              height={Math.max(200, data.scores.length * 46)}
-            />
-          </CardContent>
-        </Card>
-      </div>
+      <Card>
+        <CardHeader>
+          <div>
+            <CardTitle className="text-base">定位：我的水平 vs 市场门槛</CardTitle>
+            <CardDescription>
+              每个点是一项能力：虚线上方=超出门槛，下方=不足；点越大差距越大
+            </CardDescription>
+          </div>
+          <span className="flex items-center gap-3 text-2xs text-muted-foreground">
+            <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-teal-600" />超出</span>
+            <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-rose-600" />不足</span>
+          </span>
+        </CardHeader>
+        <CardContent>
+          <EChart option={aiPositionOption(data.scores)} height={Math.max(280, 46 * data.scores.length)} />
+        </CardContent>
+      </Card>
 
       {data.growth.length > 0 ? (
         <Card>

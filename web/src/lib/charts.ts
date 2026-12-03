@@ -46,7 +46,7 @@ export function aiScoreOption(scores: AiScore[]) {
       inverse: true,
       axisTick: { show: false },
       axisLine: AXIS_LINE,
-      axisLabel: { fontSize: 12, color: "#3f3f46" },
+      axisLabel: { fontSize: 12, color: "hsl(var(--foreground))" },
     },
     series: [
       {
@@ -56,7 +56,7 @@ export function aiScoreOption(scores: AiScore[]) {
         barGap: "30%",
         data: mine,
         itemStyle: { color: "#4f46e5", borderRadius: [0, 3, 3, 0] },
-        label: { show: true, position: "right", fontSize: 11, color: "#27272a", formatter: "{c}%" },
+        label: { show: true, position: "right", fontSize: 11, color: "hsl(var(--foreground))", formatter: "{c}%" },
       },
       {
         name: "市场门槛",
@@ -64,7 +64,7 @@ export function aiScoreOption(scores: AiScore[]) {
         barMaxWidth: 12,
         data: demand,
         itemStyle: { color: "rgba(139,92,246,.38)", borderRadius: [0, 3, 3, 0] },
-        label: { show: true, position: "right", fontSize: 11, color: "#52525b", formatter: "{c}%" },
+        label: { show: true, position: "right", fontSize: 11, color: "hsl(var(--muted-foreground))", formatter: "{c}%" },
       },
     ],
   };
@@ -101,7 +101,7 @@ export function aiGapOption(scores: AiScore[]) {
       inverse: true,
       axisTick: { show: false },
       axisLine: AXIS_LINE,
-      axisLabel: { fontSize: 12, color: "#3f3f46" },
+      axisLabel: { fontSize: 12, color: "hsl(var(--foreground))" },
     },
     series: [
       {
@@ -117,11 +117,94 @@ export function aiGapOption(scores: AiScore[]) {
             show: true,
             position: r.gap < 0 ? "left" : "right",
             fontSize: 11,
-            color: "#27272a",
+            color: "hsl(var(--foreground))",
             formatter: () => (r.gap > 0 ? `+${r.gap}` : `${r.gap}`),
           },
         })),
       },
+    ],
+  };
+}
+
+/**
+ * 定位四象限：一张图回答「我在这张图上的位置」。
+ * x = 市场门槛，y = 我的水平，对角线 y=x：线上=超出、线下=不足。
+ * 点的颜色只表达一件事（不足/超出），大小表达差距绝对值。
+ */
+export function aiPositionOption(scores: AiScore[]) {
+  const points = scores.map((s) => {
+    const mine = s.my_score ?? 0;
+    const demand = s.market_demand ?? 0;
+    const demandVal = demand > 5 ? demand / 20 : demand;
+    const gap = mine - demandVal;
+    return {
+      name: s.name,
+      value: [demandVal, mine, gap],
+      symbolSize: 16 + Math.min(20, Math.abs(gap) * 8),
+      itemStyle: {
+        color: gap < 0 ? "#e11d48" : "#0d9488",
+        opacity: 0.9,
+        borderColor: "hsl(var(--card))",
+        borderWidth: 1.5,
+      },
+      label: {
+        show: true,
+        position: "top" as const,
+        distance: 6,
+        formatter: s.name,
+        fontSize: 11,
+        color: "hsl(var(--foreground))",
+      },
+    };
+  });
+  return {
+    grid: { left: 8, right: 24, top: 28, bottom: 8, containLabel: true },
+    tooltip: {
+      trigger: "item" as const,
+      formatter: (p: { name: string; value: number[] }) => {
+        const [demand, mine, gap] = p.value;
+        const word = gap < 0 ? `还差 ${Math.abs(Math.round(gap * 20))} 个百分点` : `超出 ${Math.round(gap * 20)} 个百分点`;
+        return `<b>${p.name}</b><br/>我的水平：${mine.toFixed(1)} / 5<br/>市场门槛：${demand.toFixed(1)} / 5<br/>${word}`;
+      },
+    },
+    xAxis: {
+      type: "value",
+      name: "市场门槛 →",
+      nameLocation: "middle" as const,
+      nameGap: 26,
+      min: 0,
+      max: 5,
+      interval: 1,
+      axisLabel: { ...AXIS_LABEL, formatter: "{value}" },
+      splitLine: SPLIT_LINE,
+      axisLine: AXIS_LINE,
+    },
+    yAxis: {
+      type: "value",
+      name: "我的水平 →",
+      nameLocation: "middle" as const,
+      nameGap: 34,
+      min: 0,
+      max: 5,
+      interval: 1,
+      axisLabel: { ...AXIS_LABEL, formatter: "{value}" },
+      splitLine: SPLIT_LINE,
+      axisLine: AXIS_LINE,
+    },
+    series: [
+      {
+        type: "line",
+        data: [[0, 0], [5, 5]],
+        showSymbol: false,
+        silent: true,
+        lineStyle: { color: "hsl(var(--muted-foreground))", type: "dashed" as const, width: 1 },
+        markArea: {
+          silent: true,
+          itemStyle: { color: "rgba(225,29,72,.045)" },
+          data: [[{ xAxis: 0, yAxis: 0 }, { xAxis: 5, yAxis: 5 }]],
+        },
+      },
+      { type: "scatter", data: points, z: 3 },
     ],
   };
 }
@@ -139,7 +222,7 @@ export function weekBarsOption(weeks: { label: string; count: number }[], curren
       data: weeks.map((week) => week.label),
       axisTick: { show: false },
       axisLine: AXIS_LINE,
-      axisLabel: { fontSize: 11, color: "#71717a", interval: 0 },
+      axisLabel: { fontSize: 11, color: "hsl(var(--muted-foreground))", interval: 0 },
     },
     yAxis: {
       type: "value",
@@ -164,7 +247,7 @@ export function weekBarsOption(weeks: { label: string; count: number }[], curren
           silent: true,
           symbol: "none",
           lineStyle: { type: "dashed", color: "rgba(128,128,128,.55)" },
-          label: { formatter: `均值 ${Math.round(average)}`, fontSize: 11, color: "#71717a", position: "insideEndTop" },
+          label: { formatter: `均值 ${Math.round(average)}`, fontSize: 11, color: "hsl(var(--muted-foreground))", position: "insideEndTop" },
           data: [{ yAxis: Math.round(average) }],
         },
       },
@@ -183,23 +266,23 @@ export function growthOption(data: GrowthPayload) {
       data: months.map((point) => point.label),
       axisTick: { show: false },
       axisLine: { lineStyle: { color: "rgba(128,128,128,.35)" } },
-      axisLabel: { fontSize: 12, color: "#71717a" },
+      axisLabel: { fontSize: 12, color: "hsl(var(--muted-foreground))" },
     },
     yAxis: [
       {
         type: "value",
         name: "新增证据",
-        nameTextStyle: { fontSize: 11, color: "#71717a" },
+        nameTextStyle: { fontSize: 11, color: "hsl(var(--muted-foreground))" },
         splitLine: { lineStyle: { color: "rgba(128,128,128,.15)" } },
-        axisLabel: { fontSize: 12, color: "#71717a" },
+        axisLabel: { fontSize: 12, color: "hsl(var(--muted-foreground))" },
       },
       {
         type: "value",
         name: "覆盖能力",
         max: 10,
-        nameTextStyle: { fontSize: 11, color: "#71717a" },
+        nameTextStyle: { fontSize: 11, color: "hsl(var(--muted-foreground))" },
         splitLine: { show: false },
-        axisLabel: { fontSize: 12, color: "#71717a" },
+        axisLabel: { fontSize: 12, color: "hsl(var(--muted-foreground))" },
       },
     ],
     series: [
@@ -233,7 +316,7 @@ export function growthOption(data: GrowthPayload) {
   };
 }
 
-const AXIS_LABEL = { fontSize: 12, color: "#3f3f46" };
+const AXIS_LABEL = { fontSize: 12, color: "hsl(var(--foreground))" };
 const AXIS_LINE = { lineStyle: { color: "rgba(128,128,128,.3)" } };
 const SPLIT_LINE = { lineStyle: { color: "rgba(128,128,128,.15)" } };
 
@@ -290,7 +373,7 @@ export function capabilityGapOption(items: Capability[], demand: CapabilitiesPay
         name: "岗位要求占比",
         nameLocation: "middle",
         nameGap: 22,
-        nameTextStyle: { fontSize: 11, color: "#71717a" },
+        nameTextStyle: { fontSize: 11, color: "hsl(var(--muted-foreground))" },
         axisLabel: { ...AXIS_LABEL, formatter: "{value}%" },
         splitLine: SPLIT_LINE,
         axisLine: AXIS_LINE,
@@ -302,7 +385,7 @@ export function capabilityGapOption(items: Capability[], demand: CapabilitiesPay
         name: "我的证据（条）",
         nameLocation: "middle",
         nameGap: 22,
-        nameTextStyle: { fontSize: 11, color: "#71717a" },
+        nameTextStyle: { fontSize: 11, color: "hsl(var(--muted-foreground))" },
         axisLabel: AXIS_LABEL,
         splitLine: SPLIT_LINE,
         axisLine: AXIS_LINE,
@@ -338,7 +421,7 @@ export function capabilityGapOption(items: Capability[], demand: CapabilitiesPay
         barMaxWidth: 12,
         data: rows.map((item) => share.get(item.name) ?? 0),
         itemStyle: { color: "#d97706", borderRadius: [0, 3, 3, 0] },
-        label: { show: true, position: "right", formatter: "{c}%", fontSize: 11, color: "#71717a" },
+        label: { show: true, position: "right", formatter: "{c}%", fontSize: 11, color: "hsl(var(--muted-foreground))" },
       },
       {
         type: "bar",
@@ -347,7 +430,7 @@ export function capabilityGapOption(items: Capability[], demand: CapabilitiesPay
         barMaxWidth: 12,
         data: rows.map((item) => item.evidence_count),
         itemStyle: { color: "#4f46e5", borderRadius: [0, 3, 3, 0] },
-        label: { show: true, position: "right", formatter: "{c}", fontSize: 11, color: "#71717a" },
+        label: { show: true, position: "right", formatter: "{c}", fontSize: 11, color: "hsl(var(--muted-foreground))" },
       },
     ],
   };
@@ -403,7 +486,7 @@ export function capabilityMonthOption(items: Capability[], axis: string[]) {
       bottom: 4,
       itemWidth: 12,
       itemHeight: 100,
-      textStyle: { fontSize: 11, color: "#71717a" },
+      textStyle: { fontSize: 11, color: "hsl(var(--muted-foreground))" },
       inRange: { color: ["rgba(79,70,229,.06)", "#a5b4fc", "#4f46e5"] },
     },
     series: [
@@ -431,7 +514,7 @@ export function strengthRadarOption(items: Capability[]) {
     radar: {
       radius: "64%",
       indicator: items.map((item) => ({ name: item.name, max: 5 })),
-      axisName: { color: "#71717a", fontSize: 12 },
+      axisName: { color: "hsl(var(--muted-foreground))", fontSize: 12 },
       splitLine: { lineStyle: { color: "rgba(128,128,128,.22)" } },
       splitArea: { areaStyle: { color: ["rgba(128,128,128,.03)", "rgba(128,128,128,.07)"] } },
       axisLine: { lineStyle: { color: "rgba(128,128,128,.25)" } },
@@ -539,7 +622,7 @@ export function fitQuadrantOption(fit: MarketPayload["fit"], strengthOf: Record<
       xAxis: x1,
       yAxis: y1,
       itemStyle: { color },
-      label: text ? { show: true, formatter: text, position, color: "#a1a1aa", fontSize: 11 } : { show: false },
+      label: text ? { show: true, formatter: text, position, color: "hsl(var(--muted-foreground))", fontSize: 11 } : { show: false },
     },
     { xAxis: x2, yAxis: y2 },
   ];
@@ -559,7 +642,7 @@ export function fitQuadrantOption(fit: MarketPayload["fit"], strengthOf: Record<
       name: "高薪岗位要求占比",
       nameLocation: "middle",
       nameGap: 26,
-      nameTextStyle: { fontSize: 11, color: "#71717a" },
+      nameTextStyle: { fontSize: 11, color: "hsl(var(--muted-foreground))" },
       axisLabel: { ...AXIS_LABEL, formatter: "{value}%" },
       splitLine: SPLIT_LINE,
       axisLine: AXIS_LINE,
@@ -571,7 +654,7 @@ export function fitQuadrantOption(fit: MarketPayload["fit"], strengthOf: Record<
       name: "我的能力值",
       nameLocation: "end",
       nameGap: 14,
-      nameTextStyle: { fontSize: 11, color: "#71717a", align: "left" },
+      nameTextStyle: { fontSize: 11, color: "hsl(var(--muted-foreground))", align: "left" },
       axisLabel: AXIS_LABEL,
       splitLine: SPLIT_LINE,
       axisLine: AXIS_LINE,
@@ -590,7 +673,7 @@ export function fitQuadrantOption(fit: MarketPayload["fit"], strengthOf: Record<
           ],
         })),
         itemStyle: { color: "#4f46e5", opacity: 0.85 },
-        label: { show: true, formatter: "{b}", position: "right", fontSize: 11, color: "#71717a" },
+        label: { show: true, formatter: "{b}", position: "right", fontSize: 11, color: "hsl(var(--muted-foreground))" },
         labelLayout: { hideOverlap: true },
         markLine: {
           silent: true,
@@ -669,7 +752,7 @@ export function bandHeatOption(bands: SalaryBand[]) {
       bottom: 4,
       itemWidth: 12,
       itemHeight: 100,
-      textStyle: { fontSize: 11, color: "#71717a" },
+      textStyle: { fontSize: 11, color: "hsl(var(--muted-foreground))" },
       inRange: { color: ["rgba(13,148,136,.06)", "#5eead4", "#0d9488"] },
     },
     series: [
@@ -682,6 +765,200 @@ export function bandHeatOption(bands: SalaryBand[]) {
           formatter: (params: { value: number[] }) => (params.value[2] ? `${params.value[2]}%` : ""),
         },
         itemStyle: { borderColor: "rgba(128,128,128,.18)", borderWidth: 1 },
+      },
+    ],
+  };
+}
+
+/** 能力形状：模型给的我 vs 市场门槛，两条都画在同一张雷达上。 */
+export function aiShapeOption(
+  caps: { code: string; name: string; level: number; market_demand: number }[],
+) {
+  return {
+    tooltip: { trigger: "item" },
+    legend: {
+      top: 0,
+      right: 8,
+      itemWidth: 10,
+      itemHeight: 10,
+      textStyle: { fontSize: 11, color: "hsl(var(--muted-foreground))" },
+    },
+    radar: {
+      radius: "62%",
+      center: ["50%", "56%"],
+      indicator: caps.map((cap) => ({ name: cap.name, max: 5 })),
+      axisName: { color: "hsl(var(--muted-foreground))", fontSize: 12 },
+      splitLine: { lineStyle: { color: "rgba(128,128,128,.22)" } },
+      splitArea: { areaStyle: { color: ["rgba(128,128,128,.03)", "rgba(128,128,128,.07)"] } },
+      axisLine: { lineStyle: { color: "rgba(128,128,128,.25)" } },
+    },
+    series: [
+      {
+        type: "radar",
+        symbolSize: 5,
+        data: [
+          {
+            name: "我的水平",
+            value: caps.map((cap) => cap.level),
+            itemStyle: { color: "#4f46e5" },
+            areaStyle: { color: "rgba(79,70,229,.16)" },
+            lineStyle: { color: "#4f46e5", width: 2 },
+          },
+          {
+            name: "市场门槛",
+            value: caps.map((cap) => cap.market_demand),
+            itemStyle: { color: "#d97706" },
+            areaStyle: { color: "rgba(217,119,6,.10)" },
+            lineStyle: { color: "#d97706", width: 1.5, type: "dashed" },
+          },
+        ],
+      },
+    ],
+  };
+}
+
+/** 薪资阶梯：模型给的三档区间，条形从下限画到上限，我的薪资一条竖线。 */
+export function aiLadderOption(
+  ladder: { key: string; name: string; from: number; to: number; judgement: string }[],
+  current?: number | null,
+) {
+  const colors: Record<string, string> = { low: "#a5b4fc", mid: "#4f46e5", high: "#0d9488" };
+  const values = ladder.flatMap((item) => [item.from, item.to]);
+  if (current) values.push(current);
+  const lo = values.length ? Math.min(...values) : 0;
+  const hi = values.length ? Math.max(...values) : 1;
+  const pad = Math.max((hi - lo) * 0.08, 1000);
+  const marks = current
+    ? [{
+        xAxis: current,
+        lineStyle: { color: "#f43f5e", width: 2 },
+        label: { show: false },
+      }]
+    : [];
+
+  return {
+    tooltip: {
+      trigger: "item",
+      formatter: (params: { dataIndex: number }) => {
+        const row = ladder[params.dataIndex];
+        if (!row) return "";
+        return `<b>${row.name}</b><br/>${money(row.from)} – ${money(row.to)}<br/>${row.judgement}`;
+      },
+    },
+    grid: { left: 62, right: 24, top: 16, bottom: 26, containLabel: false },
+    xAxis: {
+      type: "value",
+      min: lo - pad,
+      max: hi + pad,
+      axisLabel: { ...AXIS_LABEL, formatter: (value: number) => `${Math.round(value / 1000)}k` },
+      splitLine: SPLIT_LINE,
+      axisLine: AXIS_LINE,
+      axisTick: { show: false },
+    },
+    yAxis: {
+      type: "category",
+      data: ladder.map((item) => item.name),
+      inverse: true,
+      axisLabel: AXIS_LABEL,
+      axisTick: { show: false },
+      axisLine: { show: false },
+    },
+    series: [
+      {
+        type: "bar",
+        stack: "band",
+        silent: true,
+        barWidth: 16,
+        itemStyle: { color: "transparent" },
+        data: ladder.map((item) => item.from),
+      },
+      {
+        type: "bar",
+        stack: "band",
+        barWidth: 16,
+        data: ladder.map((item) => ({
+          value: item.to - item.from,
+          itemStyle: { color: colors[item.key] ?? "#4f46e5", borderRadius: 3 },
+        })),
+        label: {
+          show: true,
+          position: "right",
+          fontSize: 11,
+          color: "hsl(var(--muted-foreground))",
+          formatter: (params: { dataIndex: number }) => {
+            const row = ladder[params.dataIndex];
+            return row ? `${Math.round(row.from / 1000)}–${Math.round(row.to / 1000)}k` : "";
+          },
+        },
+        markLine: { silent: true, symbol: "none", data: marks },
+      },
+    ],
+  };
+}
+
+/** 方向格局：模型给的每个方向的薪资区间与匹配度。 */
+export function aiDirectionOption(
+  directions: { name: string; salary_from: number; salary_to: number; judgement: string }[],
+) {
+  const values = directions.flatMap((item) => [item.salary_from, item.salary_to]);
+  const lo = values.length ? Math.min(...values) : 0;
+  const hi = values.length ? Math.max(...values) : 1;
+  const pad = Math.max((hi - lo) * 0.08, 1000);
+
+  return {
+    tooltip: {
+      trigger: "item",
+      formatter: (params: { dataIndex: number }) => {
+        const row = directions[params.dataIndex];
+        if (!row) return "";
+        return `<b>${row.name}</b><br/>${money(row.salary_from)} – ${money(row.salary_to)}<br/>${row.judgement}`;
+      },
+    },
+    grid: { left: 86, right: 24, top: 16, bottom: 26, containLabel: false },
+    xAxis: {
+      type: "value",
+      min: lo - pad,
+      max: hi + pad,
+      axisLabel: { ...AXIS_LABEL, formatter: (value: number) => `${Math.round(value / 1000)}k` },
+      splitLine: SPLIT_LINE,
+      axisLine: AXIS_LINE,
+      axisTick: { show: false },
+    },
+    yAxis: {
+      type: "category",
+      data: directions.map((item) => item.name),
+      inverse: true,
+      axisLabel: AXIS_LABEL,
+      axisTick: { show: false },
+      axisLine: { show: false },
+    },
+    series: [
+      {
+        type: "bar",
+        stack: "dir",
+        silent: true,
+        barWidth: 12,
+        itemStyle: { color: "transparent" },
+        data: directions.map((item) => item.salary_from),
+      },
+      {
+        type: "bar",
+        stack: "dir",
+        barWidth: 12,
+        data: directions.map((item) => ({
+          value: item.salary_to - item.salary_from,
+          itemStyle: { color: "#4f46e5", borderRadius: 3 },
+        })),
+        label: {
+          show: true,
+          position: "right",
+          fontSize: 11,
+          color: "hsl(var(--muted-foreground))",
+          formatter: (params: { dataIndex: number }) => {
+            const row = directions[params.dataIndex];
+            return row ? `${Math.round(row.salary_from / 1000)}–${Math.round(row.salary_to / 1000)}k` : "";
+          },
+        },
       },
     ],
   };

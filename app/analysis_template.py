@@ -10,6 +10,15 @@ import os
 from .extract import parse_json_reply
 
 PROMPT_NAME = "analysis_template.v1.json"
+# 分析模板的四块提问重点（v3 起）。旧模板用 where/trajectory/strengths 等英文键，
+# 读入时统一映射到这四个，避免老快照与旧角色模板失效。
+QUESTION_KEYS = ("positioning", "growth", "gaps", "next_steps")
+QUESTION_ALIASES = {
+    "positioning": ("positioning", "where", "我在哪"),
+    "growth": ("growth", "trajectory", "怎么变", "凭什么", "strengths"),
+    "gaps": ("gaps", "差在哪"),
+    "next_steps": ("next_steps", "下一步"),
+}
 PROMPT_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "prompts")
 ROLE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "roles")
 
@@ -52,6 +61,19 @@ def corpus_lines(store, limit=12):
     ]
 
 
+def _questions(source):
+    """把任意版本的提问重点字典收敛成四块（缺的留空串）。"""
+    source = source if isinstance(source, dict) else {}
+    out = {key: "" for key in QUESTION_KEYS}
+    for key in QUESTION_KEYS:
+        for alias in QUESTION_ALIASES[key]:
+            value = source.get(alias)
+            if value:
+                out[key] = str(value)
+                break
+    return out
+
+
 def fallback(tag, store):
     """模型不可用时的退化模板：直接沿用角色模板的 analysis 段。"""
     from . import role_template
@@ -66,8 +88,8 @@ def fallback(tag, store):
         weights = {code: round(1.0 / len(dims), 3) for code in dims} if dims else {}
     return {
         "tag": tag, "dimensions": dims, "weights": weights,
-        "watch": {}, "lens": "",
-        "questions": {key: "" for key in ("where", "gaps", "strengths", "trajectory", "next_steps")},
+        "watch": {}, "lens": "", "misread": "",
+        "questions": {key: "" for key in QUESTION_KEYS},
         "source": "fallback",
     }
 
@@ -124,20 +146,21 @@ def _normalize(data, tag, store):
         if str(k) in codes:
             watch[str(k)] = str(v)
 
-    # 五块提问重点：兼容英文 questions 与中文 five_blocks
+    # 四块提问重点：兼容 v3 的 positioning/growth 与旧版 where/trajectory/strengths
     questions = data.get("questions") if isinstance(data.get("questions"), dict) else {}
     blocks = data.get("five_blocks") if isinstance(data.get("five_blocks"), dict) else {}
-    zh = {"where": "我在哪", "gaps": "差在哪", "strengths": "凭什么",
-          "trajectory": "怎么变", "next_steps": "下一步"}
-    base_q = {key: "" for key in zh}
-    for key in base_q:
-        value = questions.get(key) or blocks.get(zh[key])
-        if value:
-            base_q[key] = str(value)
+    base_q = {key: "" for key in QUESTION_KEYS}
+    for key in QUESTION_KEYS:
+        for alias in QUESTION_ALIASES[key]:
+            value = questions.get(alias) or blocks.get(alias)
+            if value:
+                base_q[key] = str(value)
+                break
 
     return {
         "tag": tag, "dimensions": dims, "weights": weights, "watch": watch,
         "lens": str(data.get("lens") or ""), "questions": base_q,
+        "misread": str(data.get("misread") or ""),
         "source": "model",
     }
 
@@ -173,7 +196,8 @@ def generate(store, tag, llm=None, max_tokens=1024, temperature=0.2, web=None,
         return {
             "tag": tag, "dimensions": dims, "weights": weights,
             "watch": fixed.get("watch") or {}, "lens": fixed.get("lens") or "",
-            "questions": fixed.get("questions") or {},
+            "questions": _questions(fixed.get("questions")),
+            "misread": str(fixed.get("misread") or ""),
             "source": "fixed", "version": int(fixed.get("version") or 1),
         }
     prompt = load_prompt()
@@ -193,6 +217,11 @@ def generate(store, tag, llm=None, max_tokens=1024, temperature=0.2, web=None,
     try:
         reply = client.chat(messages, temperature=temperature, max_tokens=max_tokens,
                             json_object=True, feature="analysis_template")
-        return _normalize(parse_json_reply(reply.text), tag, store)
+        result = _normalize(parse_json_reply(reply.text), tag, store)
+        # 模板版本必须回填，否则快照里永远显示「模板 v1」，改过提示词也看不出来
+        result["version"] = int(prompt.get("version") or 1)
+        return result
     except (LLMError, TemplateError, ValueError) as exc:
-        return fallback(tag, store)
+        result = fallback(tag, store)
+        result["version"] = int(prompt.get("version") or 1)
+        return result

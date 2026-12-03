@@ -303,7 +303,7 @@ def _normalize(data, template=None):
                 "analysis": _text(item.get("analysis"), 300),
             }
             if with_action:
-                row["priority"] = _num(item.get("priority"), 1, 99, 99)
+                row["priority"] = int(_num(item.get("priority"), 1, 99, 99))
                 row["action"] = _text(item.get("action"), 200)
             out.append(row)
         return out
@@ -321,7 +321,7 @@ def _normalize(data, template=None):
             steps.append({
                 "title": _text(item["title"], 100),
                 "action": _text(item.get("action"), 300),
-                "priority": _num(item.get("priority"), 1, 99, index),
+                "priority": int(_num(item.get("priority"), 1, 99, index)),
             })
     steps.sort(key=lambda item: item["priority"])
 

@@ -498,6 +498,18 @@ export type CapabilitiesPayload = {
   items: Capability[];
   /** 近 8 个月（含无证据月份），形如 2026-04 */
   month_axis: string[];
+  ai?: CapabilityInsight | null;
+};
+
+/** 能力画像：模型推理出的能力水平与市场门槛（0–5） */
+export type CapabilityInsight = {
+  status?: string;
+  headline: string;
+  portrait: string;
+  capabilities: { code: string; name: string; level: number; market_demand: number; judgement: string }[];
+  generated_at?: string;
+  model?: string;
+  prompt_version?: number;
 };
 
 export type MarketTag = { tag: string; count: number };
@@ -606,6 +618,26 @@ export type MarketPayload = {
   groups: MarketGroup[];
   chain: string | null;
   caveat: string;
+  ai?: MarketInsight | null;
+};
+
+/** 市场分析：模型推理出的岗位门槛、我的位置与差距建议 */
+export type MarketInsight = {
+  status?: string;
+  headline: string;
+  threshold: string;
+  position: string;
+  gaps: { code: string; name: string; priority: number; analysis: string; action: string }[];
+  salary_judgement: string;
+  /** 模型给的薪资三档：from/to 是月薪整数 */
+  salary_ladder?: { key: "low" | "mid" | "high"; name: string; from: number; to: number; judgement: string }[];
+  /** 模型看的方向格局：每个方向的月薪区间与匹配度 */
+  directions?: { name: string; salary_from: number; salary_to: number; judgement: string }[];
+  /** 我在样本里的位置，0–100 */
+  position_percent?: number | null;
+  generated_at?: string;
+  model?: string;
+  prompt_version?: number;
 };
 
 /** 分析师模式（定位 + 成长叙事）的可视化结构 */
@@ -684,4 +716,15 @@ export type AdminPayload = {
   };
   backends: { value: string; label: string }[];
   role_tags: string[];
+  insights: {
+    items: {
+      kind: string;
+      label: string;
+      status: string;
+      headline: string;
+      prompt_version: number | null;
+      model: string;
+      generated_at: string | null;
+    }[];
+  };
 };
