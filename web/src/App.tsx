@@ -8,6 +8,7 @@ import { Archive } from "./pages/Archive";
 import { Capabilities } from "./pages/Capabilities";
 import { Market } from "./pages/Market";
 import { Settings } from "./pages/Settings";
+import { Admin } from "./pages/Admin";
 import { Onboarding } from "./pages/Onboarding";
 import { api } from "./lib/api";
 
@@ -67,6 +68,7 @@ export default function App() {
               <Route path="/goals" element={<Navigate to="/dashboard" replace />} />
               <Route path="/review" element={<Navigate to="/dashboard" replace />} />
               <Route path="/settings" element={<Settings />} />
+              <Route path="/admin" element={<Admin />} />
               <Route path="*" element={<Report />} />
             </Routes>
           ) : null}

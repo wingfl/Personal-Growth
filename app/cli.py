@@ -795,27 +795,33 @@ def _portable(args):
 def _print_ai_analysis(payload):
     print(payload.get("headline") or "（分析无总判断）")
     print()
-    print("我在哪：%s" % (payload.get("where") or "—"))
+    pos = payload.get("positioning") or {}
+    print("定位：%s" % (pos.get("fit") or "—"))
+    if pos.get("risk"):
+        print("风险：%s" % pos["risk"])
+    print()
+    print("怎么走过来的：")
+    for item in payload.get("growth") or []:
+        print("  · %s：%s → %s" % (item["name"], item.get("from") or "—", item.get("to") or "—"))
+        if item.get("turning_point"):
+            print("    转折点：%s" % item["turning_point"])
+        if item.get("meaning"):
+            print("    说明：%s" % item["meaning"])
     print()
     print("差在哪：")
-    for item in payload["gaps"]:
+    for item in payload.get("gaps") or []:
         print("  · %s：%s" % (item["name"], item.get("analysis") or "—"))
-        if item.get("evidence"):
-            print("    证据：%s" % item["evidence"])
+        if item.get("action"):
+            print("    动作：%s" % item["action"])
     print()
     print("凭什么：")
-    for item in payload["strengths"]:
+    for item in payload.get("strengths") or []:
         print("  · %s：%s" % (item["name"], item.get("analysis") or "—"))
-        if item.get("evidence"):
-            print("    证据：%s" % item["evidence"])
-    print()
-    print("怎么变的：%s" % (payload.get("trajectory") or "—"))
     print()
     print("下一步：")
-    for index, step in enumerate(payload["next_steps"], 1):
+    for index, step in enumerate(payload.get("next_steps") or [], 1):
         print("  %s. %s" % (index, step["title"]))
-        print("     为什么：%s" % step["why"])
-        print("     动作：%s" % step["action"])
+        print("     动作：%s" % step.get("action", ""))
     if payload.get("insights"):
         print()
         print("另一个角度：%s" % payload["insights"])

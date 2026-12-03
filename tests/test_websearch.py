@@ -83,7 +83,7 @@ class SearchTest(unittest.TestCase):
 
     def test_search_many_dedupes(self):
         original = websearch.search
-        websearch.search = lambda query, limit=4, timeout=8: [
+        websearch.search = lambda query, limit=4, timeout=8, backend=None: [
             {"title": "同一条结果标题够长", "summary": "s" * 60, "url": "u"},
         ]
         try:
@@ -109,7 +109,7 @@ class QueryTest(unittest.TestCase):
 
     def test_web_attaches_hits_to_brief(self):
         original = websearch.search_many
-        websearch.search_many = lambda queries, limit_each=3, timeout=8: [
+        websearch.search_many = lambda queries, limit_each=3, timeout=8, backend=None: [
             {"title": "某 JD 要求", "summary": "要求评测指标", "url": "u", "query": queries[0]},
         ]
         try:
@@ -123,7 +123,7 @@ class QueryTest(unittest.TestCase):
 
     def test_web_merges_previous_round(self):
         original = websearch.search_many
-        websearch.search_many = lambda queries, limit_each=3, timeout=8: [
+        websearch.search_many = lambda queries, limit_each=3, timeout=8, backend=None: [
             {"title": "第二轮新结果", "summary": "s", "url": "u2"},
         ]
         try:

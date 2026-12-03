@@ -104,6 +104,19 @@ class LoadSaveTest(ConfigCase):
             handle.write("{not json")
         self.assertEqual(config.load(self.path)["model"], config.DEFAULT_MODEL)
 
+    def test_analysis_settings_roundtrip(self):
+        """管理页的分析段（联网/检索后端/固定框架）能读写、类型不丢。"""
+        current = config.load(self.path)
+        self.assertEqual(current["analysis"]["web"], True)
+        self.assertEqual(current["analysis"]["search_backend"], "so")
+        self.assertEqual(current["analysis"]["fixed_codes"], [])
+        config.save({"analysis": {"web": False, "search_backend": "ddgs",
+                                   "fixed_codes": [{"tag": "产品经理"}]}}, path=self.path)
+        saved = config.load(self.path)["analysis"]
+        self.assertFalse(saved["web"])
+        self.assertEqual(saved["search_backend"], "ddgs")
+        self.assertEqual(saved["fixed_codes"], [{"tag": "产品经理"}])
+
     def test_legacy_fills_only_missing_keys(self):
         self.write_legacy(provider="siliconflow", model="legacy-model",
                           base_url="https://legacy.example/v1")

@@ -153,11 +153,29 @@ def _web_lines(rows, limit=8):
     return "\n".join(out)
 
 
-def generate(store, tag, llm=None, max_tokens=1024, temperature=0.2, web=None):
-    """根据岗位标签推理分析模板。llm 可注入以便离线测试；web 是已检索到的摘要行。"""
+def generate(store, tag, llm=None, max_tokens=1024, temperature=0.2, web=None,
+             fixed=None):
+    """根据岗位标签推理分析模板。llm 可注入以便离线测试；web 是已检索到的摘要行。
+
+    fixed 是管理页指定的「岗位固定框架」（模板 code 列表）：命中时直接用固定维度，
+    不让模型每次重新推理，保证同一岗位的分析视角稳定。
+    """
     from .llm import LLMClient, LLMError
 
     client = llm or LLMClient()
+    fixed = fixed or {}
+    if fixed.get("dimensions"):
+        dims = [code for code in fixed["dimensions"] if code]
+        weights = fixed.get("weights") or {}
+        total = sum(float(weights.get(code) or 0) for code in dims)
+        weights = ({code: round(float(weights.get(code) or 0) / total, 3) for code in dims}
+                   if total > 0 else {code: round(1.0 / len(dims), 3) for code in dims})
+        return {
+            "tag": tag, "dimensions": dims, "weights": weights,
+            "watch": fixed.get("watch") or {}, "lens": fixed.get("lens") or "",
+            "questions": fixed.get("questions") or {},
+            "source": "fixed", "version": int(fixed.get("version") or 1),
+        }
     prompt = load_prompt()
     caps = "\n".join(capability_lines(store)) or "（本机没有能力清单）"
     corpus = "\n".join(corpus_lines(store)) or "（本机没有 JD 语料）"

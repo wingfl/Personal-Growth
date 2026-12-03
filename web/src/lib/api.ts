@@ -608,30 +608,40 @@ export type MarketPayload = {
   caveat: string;
 };
 
-/** 分析师模式（两阶段模型推理）的可视化结构 */
+/** 分析师模式（定位 + 成长叙事）的可视化结构 */
 export type AiScore = { code: string; name: string; my_score: number; market_demand: number };
+export type AiGrowth = {
+  name: string;
+  from: string;
+  to: string;
+  turning_point: string;
+  meaning: string;
+};
 export type AiDetail = {
   code: string;
   name: string;
-  my_level: number | null;
+  priority?: number;
   analysis: string;
-  evidence: string;
+  action?: string;
 };
 export type AiReportPayload = {
   mode: "ai";
   status?: "empty";
-  generated_at: string;
+  generated_at?: string;
   snapshot_id?: string;
+  run_id?: string;
   model?: string;
+  prompt_version?: number;
+  template_version?: number;
+  template_source?: string;
   headline: string;
-  where: string;
+  positioning: { fit: string; risk: string };
   scores: AiScore[];
+  growth: AiGrowth[];
   gaps: AiDetail[];
   strengths: AiDetail[];
-  trajectory: string;
-  next_steps: { title: string; why: string; action: string; priority: number }[];
+  next_steps: { title: string; action: string; priority: number }[];
   insights: string;
-  basis?: string;
   template?: {
     tag: string;
     dimensions: string[];
@@ -639,4 +649,39 @@ export type AiReportPayload = {
     lens: string;
     source: string;
   };
+};
+
+/** 管理页（/admin）聚合结构 */
+export type AdminPayload = {
+  prompt: {
+    version: number;
+    name: string;
+    system_prompt: string;
+    user_prompt_template: string;
+    path: string;
+  };
+  templates: {
+    total: number;
+    items: { file: string; code: string; tag: string; version: number; draft?: boolean }[];
+  };
+  history: {
+    total: number;
+    items: {
+      run_id: string;
+      created_at: string;
+      target_tag: string;
+      headline: string;
+      model: string;
+      prompt_version: number;
+      template_version: number;
+      template_source: string;
+    }[];
+  };
+  settings: {
+    web: boolean;
+    search_backend: string;
+    fixed_codes: Record<string, unknown>[];
+  };
+  backends: { value: string; label: string }[];
+  role_tags: string[];
 };

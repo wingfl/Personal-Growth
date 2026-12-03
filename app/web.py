@@ -72,6 +72,16 @@ def _now():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _version_number(value, default=1):
+    """模板版本可能是「0.1.0」这类语义版本，落库前的版本号统一成整数。"""
+    if isinstance(value, int):
+        return value
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return default
+
+
 def _require_text(payload, key, label):
     """取一个必填字符串：去空白后不能为空，否则按 400 处理。"""
     value = payload.get(key)
@@ -1024,6 +1034,68 @@ class Api:
         self.store.commit()
         return {"id": record_id, **self.career_history()}
 
+    def fixed_analysis_frame(self):
+        """管理页设的岗位固定分析框架：按当前目标岗位标签匹配 fixed_codes。
+
+        返回可直接交给 analysis_template.generate(fixed=) 的框架对象，没匹配返回 None。
+        """
+        settings = _admin_settings()
+        codes = settings.get("fixed_codes") or []
+        if not isinstance(codes, list) or not codes:
+            return None
+        tag = _primary_target_tag(self.store)
+        if not tag:
+            return None
+        for entry in codes:
+            if not isinstance(entry, dict):
+                continue
+            if str(entry.get("tag") or "").strip() == str(tag).strip():
+                dimensions = entry.get("dimensions")
+                if isinstance(dimensions, list) and dimensions:
+                    return {
+                        "dimensions": dimensions,
+                        "weights": entry.get("weights") if isinstance(
+                            entry.get("weights"), dict) else {},
+                        "watch": entry.get("watch") if isinstance(entry.get("watch"), dict) else {},
+                        "lens": entry.get("lens") if isinstance(entry.get("lens"), dict) else {},
+                        "questions": entry.get("questions") if isinstance(
+                            entry.get("questions"), dict) else {},
+                        "version": entry.get("version") or 1,
+                    }
+        return None
+
+    def set_fixed_analysis(self, payload):
+        """设定岗位固定分析框架：从已生成模板里取 dimensions 等，绑定岗位标签。"""
+        if not isinstance(payload, dict):
+            raise ValueError("固定框架设置必须是 JSON 对象")
+        tag = _require_text(payload, "tag", "岗位标签")
+        code = payload.get("code")
+        if code:
+            template = role_template_module.load(code)
+        else:
+            template = role_template_module.match(
+                tag, directory=getattr(role_template_module, "ROLE_DIR", None))
+        if not template:
+            raise ValueError("找不到该岗位对应的模板，请先生成模板")
+        analysis = template.get("analysis") or {}
+        dimensions = template.get("dimensions") or analysis.get("market_dimensions") or []
+        if not isinstance(dimensions, list) or not dimensions:
+            raise ValueError("该模板没有可用的分析维度")
+        settings = _admin_settings()
+        codes = [item for item in (settings.get("fixed_codes") or [])
+                 if isinstance(item, dict) and str(item.get("tag") or "").strip() != tag.strip()]
+        codes.append({
+            "tag": tag, "code": template.get("code"),
+            "dimensions": dimensions,
+            "weights": template.get("weights") or analysis.get("weights") or {},
+            "watch": template.get("watch") or analysis.get("watch") or {},
+            "lens": template.get("lens") or analysis.get("lens") or "",
+            "questions": template.get("questions") or analysis.get("questions") or {},
+            "version": _version_number(template.get("version")),
+        })
+        _save_admin_settings({"fixed_codes": codes})
+        return {"tag": tag, "code": template.get("code"), "total": len(codes)}
+
     def report(self, persist=False, web=True):
         """分析报告：读最新 AI 快照；没有快照时给出空态，不在这里跑模型。
 
@@ -1033,8 +1105,8 @@ class Api:
         if latest:
             return latest
         return {"mode": "ai", "status": "empty", "scores": [], "gaps": [],
-                "strengths": [], "next_steps": [], "headline": "", "where": "",
-                "trajectory": "", "insights": "", "basis": ""}
+                "strengths": [], "next_steps": [], "headline": "",
+                "positioning": {"fit": "", "risk": ""}, "growth": [], "insights": ""}
 
     def _latest_snapshot(self, mode):
         rows = self.store.list("growth_snapshot", limit=50, order_by="snapshot_at DESC")
@@ -1049,8 +1121,63 @@ class Api:
                 out = dict(metrics)
                 out["snapshot_id"] = row.get("id")
                 out["snapshot_at"] = row.get("snapshot_at")
-                return out
+                return self._adapt_legacy_report(out)
         return None
+
+    @staticmethod
+    def _adapt_legacy_report(data):
+        """旧版快照（where/trajectory/evidence/basis）转成新叙事结构，避免升级后白屏。
+
+        只做结构兜底：分数照旧给图用，旧 where 拆成定位判断，evidence 不再展示。
+        跑一次新分析后自然被新版快照覆盖。
+        """
+        data = dict(data)
+        if not isinstance(data.get("positioning"), dict):
+            where = str(data.get("where") or "").strip()
+            data["positioning"] = {
+                "fit": where[:400],
+                "risk": "（旧版快照，重新分析可看差距与下一步）",
+            }
+        if not isinstance(data.get("growth"), list):
+            trajectory = data.get("trajectory") or []
+            growth = []
+            if isinstance(trajectory, list):
+                for item in trajectory:
+                    if not isinstance(item, dict):
+                        continue
+                    growth.append({
+                        "name": str(item.get("title") or item.get("name") or "能力变化"),
+                        "from": str(item.get("from") or ""),
+                        "to": str(item.get("to") or ""),
+                        "turning_point": str(item.get("turning_point") or ""),
+                        "meaning": str(item.get("meaning") or item.get("analysis") or ""),
+                    })
+            data["growth"] = growth
+        for key in ("gaps", "strengths"):
+            rows = data.get(key)
+            if not isinstance(rows, list):
+                continue
+            clean = []
+            for item in rows:
+                if not isinstance(item, dict):
+                    continue
+                row = {k: v for k, v in item.items() if k != "evidence"}
+                if "priority" not in row:
+                    row["priority"] = 3
+                if "action" not in row:
+                    row["action"] = "（旧版快照，重新分析可获得具体动作）"
+                clean.append(row)
+            data[key] = clean
+        steps = data.get("next_steps")
+        if isinstance(steps, list):
+            data["next_steps"] = [
+                {"title": str(item.get("title") or "") if isinstance(item, dict) else str(item),
+                 "action": str(item.get("action") or "") if isinstance(item, dict) else "",
+                 "priority": item.get("priority", 3) if isinstance(item, dict) else 3}
+                for item in steps
+            ]
+        data.pop("basis", None)
+        return data
 
     def target_roles(self):
         rows = self.store.list("target_role", limit=100)
@@ -1210,6 +1337,112 @@ def _months_between(start, end):
     else:
         finish = date.today()
     return max(0, (finish.year - begin.year) * 12 + (finish.month - begin.month))
+
+
+def _primary_target_tag(store):
+    """当前主岗位标签：与 analysis_ai._primary_tag 同口径（去地域后缀）。"""
+    rows = store.list("target_role", limit=100)
+    primary = next((row for row in rows if row.get("is_primary") and row.get("is_active")), None)
+    if not primary:
+        primary = next((row for row in rows if row.get("is_active")), None)
+    tag = str((primary or {}).get("name") or "").strip()
+    for sep in ("（", "(", " - ", "·"):
+        if sep in tag:
+            tag = tag.split(sep)[0].strip()
+            break
+    return tag
+
+
+def _admin_settings():
+    """分析设置（联网/检索后端/固定框架映射），从 config.json 的 analysis 段读。"""
+    settings = config_module.load().get("analysis")
+    if not isinstance(settings, dict):
+        settings = {}
+    settings.setdefault("web", True)
+    settings.setdefault("search_backend", "so")
+    fixed = settings.get("fixed_codes")
+    settings["fixed_codes"] = fixed if isinstance(fixed, list) else []
+    return settings
+
+
+def _save_admin_settings(patch):
+    """写回 analysis 段：只合并白名单键，不碰其他配置。"""
+    current = _admin_settings()
+    for key in ("web", "search_backend", "fixed_codes"):
+        if key in patch:
+            current[key] = patch[key]
+    config_module.save({"analysis": current})
+    return _admin_settings()
+
+
+def _admin_prompt():
+    """提示词当前版本与全文（管理页用）。"""
+    prompt = analysis_ai.load_prompt()
+    return {"version": prompt.get("version"), "name": prompt.get("name"),
+            "system_prompt": prompt.get("system_prompt", ""),
+            "user_prompt_template": prompt.get("user_prompt_template", ""),
+            "path": os.path.relpath(
+                os.path.join(analysis_ai.PROMPT_DIR, analysis_ai.PROMPT_NAME), ROOT)}
+
+
+def _save_admin_prompt(payload):
+    """改提示词正文并 bump 版本后原子写回。"""
+    if not isinstance(payload, dict):
+        raise ValueError("提示词设置必须是 JSON 对象")
+    prompt = analysis_ai.load_prompt()
+    system = payload.get("system_prompt")
+    user = payload.get("user_prompt_template")
+    if system is not None:
+        if not isinstance(system, str) or not system.strip():
+            raise ValueError("system_prompt 必须是非空字符串")
+        prompt["system_prompt"] = system
+    if user is not None:
+        if not isinstance(user, str) or not user.strip():
+            raise ValueError("user_prompt_template 必须是非空字符串")
+        prompt["user_prompt_template"] = user
+    try:
+        prompt["version"] = int(prompt.get("version") or 0) + 1
+    except (ValueError, TypeError):
+        prompt["version"] = 1
+    path = os.path.join(analysis_ai.PROMPT_DIR, analysis_ai.PROMPT_NAME)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fp:
+        json.dump(prompt, fp, ensure_ascii=False, indent=2)
+    os.replace(tmp, path)
+    return _admin_prompt()
+
+
+def _admin_history(store):
+    """分析运行历史：时间/岗位/版本/摘要，不显示证据与过程统计。"""
+    rows = store.list("analysis_run", limit=100, order_by="created_at DESC")
+    items = []
+    for row in rows:
+        items.append({
+            "run_id": row.get("id"), "created_at": row.get("created_at"),
+            "target_tag": row.get("target_tag"), "headline": row.get("headline"),
+            "model": row.get("model"), "prompt_version": row.get("prompt_version"),
+            "template_version": row.get("template_version"),
+            "template_source": row.get("template_source"),
+        })
+    return {"total": len(items), "items": items}
+
+
+def _admin_payload(api):
+    """管理页聚合数据：提示词/模板/历史/设置/检索后端。"""
+    from . import websearch
+    templates = role_template_module.templates()
+    return {
+        "prompt": _admin_prompt(),
+        "templates": {"total": len(templates), "items": templates},
+        "history": _admin_history(api.store),
+        "settings": _admin_settings(),
+        "backends": [
+            {"value": value, "label": label}
+            for value, label in zip(websearch.BACKENDS,
+                                    ("搜狗", "DuckDuckGo", "SearXNG"))
+        ],
+        "role_tags": [row.get("tag") for row in templates if row.get("tag")],
+    }
 
 
 def llm_payload():
@@ -1450,7 +1683,15 @@ class Handler(BaseHTTPRequestHandler):
                 web = body.get("web", True)
                 if not isinstance(persist, bool):
                     raise ValueError("persist 只能是 true / false")
-                report = analysis_ai.run(api.store, persist=persist, web=bool(web))
+                settings = config_module.load().get("analysis") or {}
+                if not isinstance(settings, dict):
+                    settings = {}
+                if not isinstance(web, bool):
+                    web = bool(settings.get("web", True))
+                report = analysis_ai.run(
+                    api.store, persist=persist, web=web,
+                    backend=settings.get("search_backend") or None,
+                    fixed=api.fixed_analysis_frame() or None)
                 if persist:
                     api.store.commit()
                 return report
@@ -1474,6 +1715,26 @@ class Handler(BaseHTTPRequestHandler):
             return self._write(lambda: api.role_template_generate(self._body()))
         if path == "/api/role-template/check":
             return self._write(lambda: api.role_template_check(self._body()))
+        if path == "/api/admin/prompt":
+            return self._write(lambda: _save_admin_prompt(self._body()))
+        if path == "/api/admin/fixed":
+            return self._write(lambda: api.set_fixed_analysis(self._body()))
+        if path == "/api/admin/search":
+            def save_search():
+                body = self._body()
+                patch = {}
+                if "web" in body:
+                    if not isinstance(body["web"], bool):
+                        raise ValueError("web 只能是 true / false")
+                    patch["web"] = body["web"]
+                if "search_backend" in body:
+                    from . import websearch
+                    backend = str(body["search_backend"]).strip()
+                    if backend not in websearch.BACKENDS:
+                        raise ValueError("检索后端只能是：%s" % "、".join(websearch.BACKENDS))
+                    patch["search_backend"] = backend
+                return _save_admin_settings(patch)
+            return self._write(save_search)
         if path == "/api/agent-link":
             return self._write(lambda: agent_link_install(self._body()))
         return self._json({"error": "not found", "path": path}, 404)
@@ -1546,6 +1807,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(api.role_templates())
             if path.startswith("/api/role-templates/"):
                 return self._json(api.role_template(unquote(path.rsplit("/", 1)[-1])))
+            if path == "/api/admin":
+                return self._json(_admin_payload(api))
             if path.startswith("/api/"):
                 return self._json({"error": "not found", "path": path}, 404)
             return self._static(path)

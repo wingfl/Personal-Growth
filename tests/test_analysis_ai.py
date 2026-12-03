@@ -1,4 +1,4 @@
-"""分析师模式（两阶段）与快照落库的测试：用假模型，不联网。"""
+"""分析师模式（定位+成长）与版本落库的测试：用假模型，不联网。"""
 import json
 import os
 import shutil
@@ -30,24 +30,28 @@ class FakeLLM:
 
 
 def analysis_reply():
+    """新提示词（v6）的输出结构：定位 + 成长 + 按维度差距/优势。"""
     return json.dumps({
         "headline": "测试标题",
-        "where": "测试位置",
+        "positioning": {"fit": "适合独立负责复杂项目，凭跨团队推进的记录",
+                        "risk": "行业纵深尚未被外部验证"},
         "scores": [
-            {"code": "PU3", "name": "数据分析", "my_score": 3.2, "market_demand": 60},
-            {"code": "CG1", "name": "领域知识", "my_score": 2.1, "market_demand": 80},
+            {"code": "PU3", "name": "数据分析", "my_score": 3.2, "market_demand": 3.0},
+            {"code": "CG1", "name": "领域知识", "my_score": 2.1, "market_demand": 4.1},
+        ],
+        "growth": [
+            {"name": "项目推进", "from": "只在指导下参与", "to": "独立负责复杂项目",
+             "turning_point": "2024 年主导跨端重构", "meaning": "能扛结果了"},
         ],
         "gaps": [
-            {"code": "CG1", "name": "领域知识", "my_level": 2.1,
-             "analysis": "领域偏浅", "evidence": "岗位样本"},
+            {"code": "CG1", "name": "领域知识", "priority": 1,
+             "analysis": "领域偏浅", "action": "读 3 份行业报告"},
         ],
         "strengths": [
-            {"code": "PU3", "name": "数据分析", "my_level": 3.2,
-             "analysis": "能独立完成", "evidence": "事项 A"},
+            {"code": "PU3", "name": "数据分析", "analysis": "能独立完成"},
         ],
-        "trajectory": "从前端转产品",
         "next_steps": [
-            {"title": "补行业知识", "why": "市场需求高", "action": "读 3 份行业报告", "priority": 1},
+            {"title": "补行业知识", "action": "读 3 份行业报告", "priority": 1},
         ],
         "insights": "投入与需求错位",
     }, ensure_ascii=False)
@@ -110,18 +114,28 @@ class NormalizeTest(unittest.TestCase):
         self.assertEqual(out["watch"]["PU3"], "看指标闭环")
         self.assertEqual(out["questions"]["where"], "看场景定义")
 
-    def test_normalize_sorts_scores_by_demand(self):
+    def test_normalize_new_narrative(self):
         out = _normalize(json.loads(analysis_reply()), template={"tag": "AI 产品经理"})
         self.assertEqual(out["mode"], "ai")
-        self.assertEqual(len(out["scores"]), 2)
+        self.assertEqual(out["headline"], "测试标题")
+        self.assertIn("适合", out["positioning"]["fit"])
+        self.assertIn("外部", out["positioning"]["risk"])
         # 分数按市场需求降序排列，便于画图
+        self.assertEqual(len(out["scores"]), 2)
         self.assertEqual(out["scores"][0]["code"], "CG1")
-        # 提示词改 0-5 刻度，兼容旧 0-100：80 → 4.0
-        self.assertEqual(out["scores"][0]["market_demand"], 4.0)
+        self.assertEqual(out["scores"][0]["market_demand"], 4.1)
+        # 新结构：growth 叙事 + 差距按优先级 + 不重复的优势
+        self.assertEqual(len(out["growth"]), 1)
+        self.assertEqual(out["growth"][0]["turning_point"], "2024 年主导跨端重构")
         self.assertEqual(out["gaps"][0]["code"], "CG1")
+        self.assertEqual(out["gaps"][0]["action"], "读 3 份行业报告")
+        self.assertEqual(out["strengths"][0]["code"], "PU3")
         self.assertEqual(out["next_steps"][0]["priority"], 1)
         self.assertEqual(out["template"]["tag"], "AI 产品经理")
-        self.assertEqual(len(out["strengths"]), 1)
+        # 不写依据罗列、不写过程统计
+        self.assertNotIn("basis", out)
+        self.assertNotIn("where", out)
+        self.assertNotIn("trajectory", out)
 
 
 class RunTest(unittest.TestCase):
@@ -135,16 +149,26 @@ class RunTest(unittest.TestCase):
         self.store.close()
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def test_run_with_fake_llm_persists_snapshot(self):
+    def test_run_with_fake_llm_persists_run_and_snapshot(self):
         from app import analysis_ai
 
         out = analysis_ai.run(self.store, llm=FakeLLM(analysis_reply()), persist=True)
         self.assertEqual(out["mode"], "ai")
         self.assertEqual(out["headline"], "测试标题")
         self.assertIn("generated_at", out)
+        self.assertIn("run_id", out)
+        self.assertIn("snapshot_id", out)
+        # 运行记录：版本、模板快照、联网原文都落库
+        runs = self.store.list("analysis_run")
+        self.assertEqual(len(runs), 1)
+        self.assertEqual(json.loads(runs[0]["template_snapshot"])["source"], "fallback")
+        self.assertGreaterEqual(runs[0]["prompt_version"], 6)
+        self.assertIsInstance(json.loads(runs[0]["web_results"]), list)
+        # 快照挂到 run_id
         snapshots = self.store.list("growth_snapshot")
         self.assertEqual(len(snapshots), 1)
         self.assertEqual(json.loads(snapshots[0]["metrics"])["headline"], "测试标题")
+        self.assertEqual(snapshots[0]["run_id"], out["run_id"])
 
     def test_run_falls_back_on_bad_json(self):
         from app import analysis_ai
@@ -153,6 +177,8 @@ class RunTest(unittest.TestCase):
         # 输出结构仍完整，便于上层渲染，不抛异常
         self.assertEqual(out["mode"], "ai")
         self.assertIn("scores", out)
+        self.assertIn("growth", out)
+        self.assertIn("positioning", out)
 
 
 if __name__ == "__main__":

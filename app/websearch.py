@@ -124,9 +124,9 @@ def _searxng(query, limit, timeout):
 _BACKEND_FUNCS = {"so": _so, "ddgs": _ddgs, "searxng": _searxng}
 
 
-def backend_order():
+def backend_order(backend=None):
     """先试用户指定的后端，拿不到再回退 so。"""
-    want = (os.environ.get("GROWTH_SEARCH_BACKEND", "so") or "so").strip().lower()
+    want = (backend or os.environ.get("GROWTH_SEARCH_BACKEND", "so") or "so").strip().lower()
     if want not in _BACKEND_FUNCS:
         want = "so"
     return [want] if want == "so" else [want, "so"]
@@ -141,12 +141,12 @@ def _useful(row):
     return not any(word in title for word in _NOISE)
 
 
-def search(query, limit=DEFAULT_LIMIT, timeout=DEFAULT_TIMEOUT):
+def search(query, limit=DEFAULT_LIMIT, timeout=DEFAULT_TIMEOUT, backend=None):
     """返回 [{title, summary, url}]；所有后端都失败返回 []。"""
     query = (query or "").strip()
     if not query:
         return []
-    for name in backend_order():
+    for name in backend_order(backend):
         try:
             rows = _BACKEND_FUNCS[name](query, limit, timeout)
         except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, OSError,
@@ -158,11 +158,11 @@ def search(query, limit=DEFAULT_LIMIT, timeout=DEFAULT_TIMEOUT):
     return []
 
 
-def search_many(queries, limit_each=4, timeout=DEFAULT_TIMEOUT):
+def search_many(queries, limit_each=4, timeout=DEFAULT_TIMEOUT, backend=None):
     """多条查询合并去重，总共最多 limit_each*len(queries) 条。"""
     seen, out = set(), []
     for query in queries or []:
-        for row in search(query, limit=limit_each, timeout=timeout):
+        for row in search(query, limit=limit_each, timeout=timeout, backend=backend):
             key = row["title"][:40]
             if key in seen:
                 continue

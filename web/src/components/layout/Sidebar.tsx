@@ -6,6 +6,7 @@ import {
   FolderOpen,
   LayoutDashboard,
   Menu,
+  SlidersHorizontal,
   Sparkles,
   X,
 } from "lucide-react";
@@ -27,6 +28,10 @@ const NAV: { group: string; items: NavItem[] }[] = [
       { to: "/market", label: "市场定位", icon: LineChart },
     ],
   },
+  {
+    group: "管理",
+    items: [{ to: "/admin", label: "分析管理", icon: SlidersHorizontal }],
+  },
 ];
 
 export const TITLES: Record<string, string> = {
@@ -35,6 +40,7 @@ export const TITLES: Record<string, string> = {
   "/archive": "成长档案",
   "/capabilities": "能力画像",
   "/market": "市场定位",
+  "/admin": "分析管理",
   "/settings": "设置",
   "/welcome": "开始",
 };

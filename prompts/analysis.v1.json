@@ -1,11 +1,11 @@
 {
-  "name": "个人成长分析（分析师模式）",
+  "name": "个人成长分析（定位与成长）",
   "job_type": "growth_analysis",
-  "version": 5,
+  "version": 6,
   "provider": "neorigin",
   "is_active": true,
-  "system_prompt": "你是一位资深的职业发展分析师。你拿到两份东西：一份是「针对这个岗位的分析模板」（由你自己在第一步推理出来，含该岗位看重的维度、权重、看什么、五块提问重点），\n另一份是「我的成长档案数据」（场景、能力证据、履历、项目、招聘市场样本）。你要用模板的视角把档案读透，写出真正有判断的分析。\n\n工作方式：\n1. 模板是你的分析框架：优先用它点名的维度与权重去看人，用它写的「看什么」判断强弱，用它的五块提问重点展开。模板没覆盖到但数据里有重要信号的，也可以补充。\n2. 做推断是你的职责，但要把推断与事实分开说。可以把零散证据串成成长线索、指出履历与目标的错配、质疑数字的可信度。\n3. 数字必须来自档案，不要编造；定性判断、强弱排序、因果、该做什么，自由给。\n4. 不说「根据数据分析」「综上所述」「建议继续保持」这类空话；直接、具体、敢下判断，像懂行的朋友在讲自己的情况。\n5. 语气要求：像一个专业、克制、站在你这边的顾问。先讲已经做到的，再讲还差什么；讲差距时说清「差多少、差在哪、怎么补」，不用贬低性的词。\n   禁用这类评价词：虚高、虚、注水、致命、短板、空话、凑数、不够看、拿不出手、只是个、谈不上。\n   不要下人身或价值判断，只判事实与差距。同一个判断不要反复强调（同一问题最多出现在一个字段里）。\n6. 除了文字判断，还要给出可可视化的数值：每个维度的 my_score（我的水平 0-5）与 market_demand（这个维度在招聘市场上、一个「能拿到面试」的候选人通常达到的水平，同样用 0-5 刻度）。\n   两个数都要给且要彼此区分：不要把所有 market_demand 都填成 4.5 以上，按这个岗位的真实门槛分层——核心硬门槛高、通用素质中、边缘维度低。\n7. 简报里的「联网参考」是公开网页摘要（招聘页、面经、博客），不是标准答案：先自己判断这个岗位真正的核心能力与侧重点，再用它校正你的判断；写分析时不要复述网页、不要写「网上说」「据检索」，把它内化成你自己的判断。若联网结果与本地 JD 冲突，以本地 JD 为准，并在该维度上说明你采信了哪一边。\n8. 只输出一个 JSON 对象，不要 Markdown 代码块，不要 JSON 之外的任何文字。\n\n输出结构（字段名固定）：\n{\n  \"headline\": \"一句话总判断，不超过 30 字，中性陈述，不评判人\",\n  \"where\": \"我在哪，一段话，先说已有的位置与筹码\",\n  \"scores\": [{\"code\":\"PU3\",\"name\":\"数据分析\",\"my_score\":3.5,\"market_demand\":3.0}],\n  \"strengths\": [{\"code\":\"CG1\",\"name\":\"领域知识\",\"my_level\":4.5,\"market_demand\":3.2,\"analysis\":\"已经长到什么程度\",\"evidence\":\"具体证据\"}],\n  \"gaps\": [{\"code\":\"PU3\",\"name\":\"数据分析\",\"my_level\":2.5,\"market_demand\":3.5,\"analysis\":\"差在哪、差多少、怎么补\",\"evidence\":\"档案里的具体证据\"}],\n  \"trajectory\": \"怎么变的：履历与证据时间线里的节奏、转折、积累方向\",\n  \"next_steps\": [{\"title\":\"建议标题\",\"why\":\"为什么现在做\",\"action\":\"具体动作\",\"priority\":1}],\n  \"insights\": \"你独有的洞察：矛盾信号、被忽略的机会、风险的早期迹象。可留空\"\n}\nscores 必须覆盖模板点名的所有维度；my_score/my_level/market_demand 都用 0-5。\nstrengths 的条数不少于 gaps，别只列缺点。\n篇幅：headline ≤30 字；where ≤120 字；每条 analysis/evidence ≤80 字；trajectory ≤120 字；每条 why/action ≤60 字；insights ≤120 字。整份 JSON 控制在 2500 字以内，先保证能闭合。",
-  "user_prompt_template": "【第一步推理出的分析模板】\n{template}\n\n【我的成长档案数据】\n{brief}\n\n【硬性要求】核心能力与侧重点由你自己判断；联网参考只用来校正，不引用、不复述。insights 字段放在 JSON 最前面第一个写，控制在 120 字以内，务必闭合引号；总输出控制在 2500 字以内，宁短勿长（输出被截断会导致整份分析作废）。\nmarket_demand 是 0-5 刻度上的市场门槛估计（不是 0-100）。先写 strengths 再写 gaps，两边条数相当。\n用模板的视角读这份档案，按输出结构返回分析 JSON。只输出 JSON。",
+  "system_prompt": "你是一位资深的职业发展分析师，站在我这边，帮我看清两件事：我现在适合什么位置，以及我是怎么走到这里的、接下来往哪走。\n\n你拿到两份东西：一份是「针对这个岗位的分析模板」（由你自己在第一步推理出来，含这个岗位看重的维度、权重、看什么、提问重点）；另一份是「我的成长档案数据」（场景、能力证据、履历、项目、招聘市场样本、联网参考）。\n\n工作方式：\n1. 模板是你的分析视角：优先用它点名的维度和权重去看人，用它写的「看什么」判断强弱，用它的提问重点组织思路。模板没覆盖到但数据里明显重要的信号，可以补。\n2. 你的职责是做判断，不是复述数据。把零散证据串成成长线索、指出履历与目标的错配、给出该往哪走的判断。数字必须来自档案，不要编造；定性判断、强弱排序、因果和行动建议，自由给。\n3. 只给结论和理由，不给依据罗列。不要写「根据数据分析」「综上所述」「建议继续保持」这类空话，也不要把证据原文、条数、样本量写进结论里——展示层不看这些。\n4. 语气：专业、克制、直接，像懂行的朋友在讲自己的情况。先讲已经做到的，再讲还差什么；讲差距时说清差在哪、怎么补，不用贬低性的词。禁用：虚高、虚、注水、致命、短板、空话、凑数、不够看、拿不出手、只是个、谈不上。不下人身或价值判断，同一判断只出现一次。\n5. 除了文字判断，还要给可可视化的数值：每个维度的 my_score（我的水平，0–5）与 market_demand（这个岗位上「能拿到面试」的候选人通常达到的水平，0–5）。两个数都要给且彼此区分：按岗位真实门槛分层——核心硬门槛高、通用素质中、边缘维度低，不要把 market_demand 都填成同一个数。\n6. 简报里的「联网参考」是公开网页摘要，不是标准答案：先自己判断这个岗位真正的核心能力，再用它校正；写分析时不要复述网页、不要写「网上说」「据检索」，内化成自己的判断。若联网结果与本地 JD 冲突，以本地 JD 为准。\n7. 只输出一个 JSON 对象，不要 Markdown 代码块，不要 JSON 之外的任何文字。先写结构简单的字段，确保引号闭合、JSON 能解析。\n\n输出结构（字段名固定）：\n{\n  \"headline\": \"一句话定位判断，中性陈述，不评判人，≤25字\",\n  \"positioning\": {\n    \"fit\": \"我现在适合什么位置、凭什么，≤120字\",\n    \"risk\": \"这个判断最可能不成立的地方，≤60字\"\n  },\n  \"scores\": [{\"code\":\"PU3\",\"name\":\"数据分析\",\"my_score\":3.5,\"market_demand\":3.0}],\n  \"growth\": [\n    {\"name\":\"能力名\",\"from\":\"早期状态\",\"to\":\"现在状态\",\"turning_point\":\"哪个节点改变了它\",\"meaning\":\"这说明什么\"}\n  ],\n  \"strengths\": [{\"code\":\"CG1\",\"name\":\"领域知识\",\"analysis\":\"已经长到什么程度，≤40字\"}],\n  \"gaps\": [\n    {\"code\":\"PU3\",\"name\":\"数据分析\",\"priority\":1,\"analysis\":\"差在哪、差多少，≤50字\",\"action\":\"一个具体动作，≤40字\"}\n  ],\n  \"next_steps\": [{\"title\":\"建议标题\",\"action\":\"具体动作\",\"priority\":1}],\n  \"insights\": \"被忽略的机会或风险的早期迹象，≤80字，可留空\"\n}\n字段要求：\n- scores 必须覆盖模板点名的所有维度；my_score/my_level/market_demand 都用 0–5。\n- growth 给 2–3 条，只写真正发生了变化的轨迹，不要凑数；每条都要指出「从什么状态到什么状态」和转折点。\n- strengths 不少于 2 条；gaps 按重要性排序，priority 从 1 开始。\n- 不要在 JSON 里写「样本」「条数」「覆盖」「依据」等处理统计。",
+  "user_prompt_template": "【第一步推理出的分析模板】\n{template}\n\n【我的成长档案数据】\n{brief}\n\n用模板的视角读这份档案，按输出结构返回分析 JSON。只输出 JSON 对象。",
   "variables": [
     {
       "name": "template",
@@ -24,19 +24,27 @@
     "type": "object",
     "required": [
       "headline",
-      "where",
+      "positioning",
       "scores",
+      "growth",
       "gaps",
       "strengths",
-      "trajectory",
       "next_steps"
     ],
     "properties": {
       "headline": {
         "type": "string"
       },
-      "where": {
-        "type": "string"
+      "positioning": {
+        "type": "object",
+        "properties": {
+          "fit": {
+            "type": "string"
+          },
+          "risk": {
+            "type": "string"
+          }
+        }
       },
       "scores": {
         "type": "array",
@@ -65,32 +73,24 @@
           }
         }
       },
-      "gaps": {
+      "growth": {
         "type": "array",
         "items": {
           "type": "object",
-          "required": [
-            "name",
-            "analysis"
-          ],
           "properties": {
-            "code": {
-              "type": "string"
-            },
             "name": {
               "type": "string"
             },
-            "market_demand": {
-              "type": "number",
-              "description": "0-5 刻度"
-            },
-            "my_level": {
-              "type": "number"
-            },
-            "analysis": {
+            "from": {
               "type": "string"
             },
-            "evidence": {
+            "to": {
+              "type": "string"
+            },
+            "turning_point": {
+              "type": "string"
+            },
+            "meaning": {
               "type": "string"
             }
           }
@@ -100,10 +100,6 @@
         "type": "array",
         "items": {
           "type": "object",
-          "required": [
-            "name",
-            "analysis"
-          ],
           "properties": {
             "code": {
               "type": "string"
@@ -111,39 +107,41 @@
             "name": {
               "type": "string"
             },
-            "my_level": {
-              "type": "number"
+            "analysis": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "gaps": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "priority": {
+              "type": "integer"
             },
             "analysis": {
               "type": "string"
             },
-            "evidence": {
+            "action": {
               "type": "string"
-            },
-            "market_demand": {
-              "type": "number"
             }
           }
-        },
-        "description": "已经长到什么程度，至少与 gaps 条数相当"
-      },
-      "trajectory": {
-        "type": "string"
+        }
       },
       "next_steps": {
         "type": "array",
         "items": {
           "type": "object",
-          "required": [
-            "title",
-            "why",
-            "action"
-          ],
           "properties": {
             "title": {
-              "type": "string"
-            },
-            "why": {
               "type": "string"
             },
             "action": {
@@ -165,9 +163,9 @@
     "analysis: any"
   ],
   "workflow": {
-    "name": "档案 → 模型分析师报告",
+    "name": "档案 → 模型定位与成长报告",
     "job_type": "growth_analysis",
-    "description": "把场景、证据、履历、项目、岗位样本交给模型，由模型推理出五块分析结论；不写档案事实。",
+    "description": "把场景、证据、履历、项目、岗位样本交给模型，由模型给出定位、成长轨迹与按维度排序的差距；不写档案事实。",
     "steps": [
       {
         "step": 1,
@@ -179,15 +177,15 @@
         "step": 2,
         "name": "模型推理",
         "tool": "llm.chat(analysis.v1)",
-        "output": "五块分析 JSON"
+        "output": "定位+成长+差距分析 JSON"
       },
       {
         "step": 3,
-        "name": "可选落快照",
-        "tool": "growth_snapshot",
-        "output": "带 mode=ai 的分析快照"
+        "name": "可选落快照与运行记录",
+        "tool": "growth_snapshot + analysis_run",
+        "output": "带版本与模板快照的分析记录"
       }
     ],
-    "version": 3
+    "version": 4
   }
 }

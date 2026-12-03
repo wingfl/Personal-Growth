@@ -68,7 +68,7 @@ CREATE TABLE work_history (
 
 CREATE TABLE attachment (
   id TEXT NOT NULL PRIMARY KEY,
-  owner_type TEXT NOT NULL CHECK (owner_type IN ('user_profile', 'target_role', 'work_history', 'attachment', 'work_domain', 'dictionary', 'dict_item', 'tag', 'tag_link', 'provenance_link', 'entity_relation', 'audit_log', 'source_document', 'source_fragment', 'import_batch', 'project', 'business_system', 'function_module', 'work_item', 'work_theme', 'theme_member', 'role_record', 'achievement_case', 'achievement_metric', 'achievement_item_link', 'capability_evidence', 'evidence_evaluation', 'evaluation_dimension', 'evaluation_level', 'capability_category', 'capability', 'capability_alias', 'personal_trait', 'trait_evidence', 'self_assessment', 'growth_stage', 'growth_snapshot', 'growth_goal', 'material', 'material_citation', 'ai_job', 'change_proposal', 'proposal_evidence', 'prompt_template', 'agent_workflow', 'agent_credential', 'backup_record', 'job_posting', 'job_requirement', 'salary_benchmark', 'market_snapshot')),
+  owner_type TEXT NOT NULL CHECK (owner_type IN ('user_profile', 'target_role', 'work_history', 'attachment', 'work_domain', 'dictionary', 'dict_item', 'tag', 'tag_link', 'provenance_link', 'entity_relation', 'audit_log', 'source_document', 'source_fragment', 'import_batch', 'project', 'business_system', 'function_module', 'work_item', 'work_theme', 'theme_member', 'role_record', 'achievement_case', 'achievement_metric', 'achievement_item_link', 'capability_evidence', 'evidence_evaluation', 'evaluation_dimension', 'evaluation_level', 'capability_category', 'capability', 'capability_alias', 'personal_trait', 'trait_evidence', 'self_assessment', 'growth_stage', 'growth_snapshot', 'analysis_run', 'growth_goal', 'material', 'material_citation', 'ai_job', 'change_proposal', 'proposal_evidence', 'prompt_template', 'agent_workflow', 'agent_credential', 'backup_record', 'job_posting', 'job_requirement', 'salary_benchmark', 'market_snapshot')),
   owner_id TEXT NOT NULL,
   file_name TEXT NOT NULL,
   storage_path TEXT NOT NULL,
@@ -121,9 +121,9 @@ CREATE TABLE dictionary (
 
 CREATE TABLE entity_relation (
   id TEXT NOT NULL PRIMARY KEY,
-  from_type TEXT NOT NULL CHECK (from_type IN ('user_profile', 'target_role', 'work_history', 'attachment', 'work_domain', 'dictionary', 'dict_item', 'tag', 'tag_link', 'provenance_link', 'entity_relation', 'audit_log', 'source_document', 'source_fragment', 'import_batch', 'project', 'business_system', 'function_module', 'work_item', 'work_theme', 'theme_member', 'role_record', 'achievement_case', 'achievement_metric', 'achievement_item_link', 'capability_evidence', 'evidence_evaluation', 'evaluation_dimension', 'evaluation_level', 'capability_category', 'capability', 'capability_alias', 'personal_trait', 'trait_evidence', 'self_assessment', 'growth_stage', 'growth_snapshot', 'growth_goal', 'material', 'material_citation', 'ai_job', 'change_proposal', 'proposal_evidence', 'prompt_template', 'agent_workflow', 'agent_credential', 'backup_record', 'job_posting', 'job_requirement', 'salary_benchmark', 'market_snapshot')),
+  from_type TEXT NOT NULL CHECK (from_type IN ('user_profile', 'target_role', 'work_history', 'attachment', 'work_domain', 'dictionary', 'dict_item', 'tag', 'tag_link', 'provenance_link', 'entity_relation', 'audit_log', 'source_document', 'source_fragment', 'import_batch', 'project', 'business_system', 'function_module', 'work_item', 'work_theme', 'theme_member', 'role_record', 'achievement_case', 'achievement_metric', 'achievement_item_link', 'capability_evidence', 'evidence_evaluation', 'evaluation_dimension', 'evaluation_level', 'capability_category', 'capability', 'capability_alias', 'personal_trait', 'trait_evidence', 'self_assessment', 'growth_stage', 'growth_snapshot', 'analysis_run', 'growth_goal', 'material', 'material_citation', 'ai_job', 'change_proposal', 'proposal_evidence', 'prompt_template', 'agent_workflow', 'agent_credential', 'backup_record', 'job_posting', 'job_requirement', 'salary_benchmark', 'market_snapshot')),
   from_id TEXT NOT NULL,
-  to_type TEXT NOT NULL CHECK (to_type IN ('user_profile', 'target_role', 'work_history', 'attachment', 'work_domain', 'dictionary', 'dict_item', 'tag', 'tag_link', 'provenance_link', 'entity_relation', 'audit_log', 'source_document', 'source_fragment', 'import_batch', 'project', 'business_system', 'function_module', 'work_item', 'work_theme', 'theme_member', 'role_record', 'achievement_case', 'achievement_metric', 'achievement_item_link', 'capability_evidence', 'evidence_evaluation', 'evaluation_dimension', 'evaluation_level', 'capability_category', 'capability', 'capability_alias', 'personal_trait', 'trait_evidence', 'self_assessment', 'growth_stage', 'growth_snapshot', 'growth_goal', 'material', 'material_citation', 'ai_job', 'change_proposal', 'proposal_evidence', 'prompt_template', 'agent_workflow', 'agent_credential', 'backup_record', 'job_posting', 'job_requirement', 'salary_benchmark', 'market_snapshot')),
+  to_type TEXT NOT NULL CHECK (to_type IN ('user_profile', 'target_role', 'work_history', 'attachment', 'work_domain', 'dictionary', 'dict_item', 'tag', 'tag_link', 'provenance_link', 'entity_relation', 'audit_log', 'source_document', 'source_fragment', 'import_batch', 'project', 'business_system', 'function_module', 'work_item', 'work_theme', 'theme_member', 'role_record', 'achievement_case', 'achievement_metric', 'achievement_item_link', 'capability_evidence', 'evidence_evaluation', 'evaluation_dimension', 'evaluation_level', 'capability_category', 'capability', 'capability_alias', 'personal_trait', 'trait_evidence', 'self_assessment', 'growth_stage', 'growth_snapshot', 'analysis_run', 'growth_goal', 'material', 'material_citation', 'ai_job', 'change_proposal', 'proposal_evidence', 'prompt_template', 'agent_workflow', 'agent_credential', 'backup_record', 'job_posting', 'job_requirement', 'salary_benchmark', 'market_snapshot')),
   to_id TEXT NOT NULL,
   relation_type TEXT NOT NULL CHECK (relation_type IN ('contains', 'belongs_to', 'relates_to', 'derived_from', 'evidences', 'merged_into', 'split_from', 'duplicate_of', 'replaced_by')),
   strength REAL CHECK (strength BETWEEN 0 AND 1),
@@ -163,7 +163,7 @@ CREATE TABLE import_batch (
 
 CREATE TABLE role_record (
   id TEXT NOT NULL PRIMARY KEY,
-  target_type TEXT NOT NULL CHECK (target_type IN ('user_profile', 'target_role', 'work_history', 'attachment', 'work_domain', 'dictionary', 'dict_item', 'tag', 'tag_link', 'provenance_link', 'entity_relation', 'audit_log', 'source_document', 'source_fragment', 'import_batch', 'project', 'business_system', 'function_module', 'work_item', 'work_theme', 'theme_member', 'role_record', 'achievement_case', 'achievement_metric', 'achievement_item_link', 'capability_evidence', 'evidence_evaluation', 'evaluation_dimension', 'evaluation_level', 'capability_category', 'capability', 'capability_alias', 'personal_trait', 'trait_evidence', 'self_assessment', 'growth_stage', 'growth_snapshot', 'growth_goal', 'material', 'material_citation', 'ai_job', 'change_proposal', 'proposal_evidence', 'prompt_template', 'agent_workflow', 'agent_credential', 'backup_record', 'job_posting', 'job_requirement', 'salary_benchmark', 'market_snapshot')),
+  target_type TEXT NOT NULL CHECK (target_type IN ('user_profile', 'target_role', 'work_history', 'attachment', 'work_domain', 'dictionary', 'dict_item', 'tag', 'tag_link', 'provenance_link', 'entity_relation', 'audit_log', 'source_document', 'source_fragment', 'import_batch', 'project', 'business_system', 'function_module', 'work_item', 'work_theme', 'theme_member', 'role_record', 'achievement_case', 'achievement_metric', 'achievement_item_link', 'capability_evidence', 'evidence_evaluation', 'evaluation_dimension', 'evaluation_level', 'capability_category', 'capability', 'capability_alias', 'personal_trait', 'trait_evidence', 'self_assessment', 'growth_stage', 'growth_snapshot', 'analysis_run', 'growth_goal', 'material', 'material_citation', 'ai_job', 'change_proposal', 'proposal_evidence', 'prompt_template', 'agent_workflow', 'agent_credential', 'backup_record', 'job_posting', 'job_requirement', 'salary_benchmark', 'market_snapshot')),
   target_id TEXT NOT NULL,
   role TEXT NOT NULL CHECK (role IN ('lead', 'owner', 'core', 'participant', 'support', 'observer')),
   responsibility_scope TEXT,
@@ -262,6 +262,22 @@ CREATE TABLE personal_trait (
   reviewed_at TEXT,
   is_fact INTEGER NOT NULL DEFAULT 1 CHECK (is_fact IN (0, 1)),
   fact_basis TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  revision INTEGER NOT NULL DEFAULT 1,
+  deleted_at TEXT
+);
+
+CREATE TABLE analysis_run (
+  id TEXT NOT NULL PRIMARY KEY,
+  target_tag TEXT,
+  prompt_version INTEGER,
+  template_version INTEGER,
+  template_source TEXT CHECK (template_source IN ('model', 'fallback', 'fixed')),
+  template_snapshot TEXT,
+  web_results TEXT,
+  model TEXT,
+  headline TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   revision INTEGER NOT NULL DEFAULT 1,
@@ -827,7 +843,7 @@ CREATE TABLE job_requirement (
 CREATE TABLE tag_link (
   id TEXT NOT NULL PRIMARY KEY,
   tag_id TEXT NOT NULL REFERENCES tag(id),
-  entity_type TEXT NOT NULL CHECK (entity_type IN ('user_profile', 'target_role', 'work_history', 'attachment', 'work_domain', 'dictionary', 'dict_item', 'tag', 'tag_link', 'provenance_link', 'entity_relation', 'audit_log', 'source_document', 'source_fragment', 'import_batch', 'project', 'business_system', 'function_module', 'work_item', 'work_theme', 'theme_member', 'role_record', 'achievement_case', 'achievement_metric', 'achievement_item_link', 'capability_evidence', 'evidence_evaluation', 'evaluation_dimension', 'evaluation_level', 'capability_category', 'capability', 'capability_alias', 'personal_trait', 'trait_evidence', 'self_assessment', 'growth_stage', 'growth_snapshot', 'growth_goal', 'material', 'material_citation', 'ai_job', 'change_proposal', 'proposal_evidence', 'prompt_template', 'agent_workflow', 'agent_credential', 'backup_record', 'job_posting', 'job_requirement', 'salary_benchmark', 'market_snapshot')),
+  entity_type TEXT NOT NULL CHECK (entity_type IN ('user_profile', 'target_role', 'work_history', 'attachment', 'work_domain', 'dictionary', 'dict_item', 'tag', 'tag_link', 'provenance_link', 'entity_relation', 'audit_log', 'source_document', 'source_fragment', 'import_batch', 'project', 'business_system', 'function_module', 'work_item', 'work_theme', 'theme_member', 'role_record', 'achievement_case', 'achievement_metric', 'achievement_item_link', 'capability_evidence', 'evidence_evaluation', 'evaluation_dimension', 'evaluation_level', 'capability_category', 'capability', 'capability_alias', 'personal_trait', 'trait_evidence', 'self_assessment', 'growth_stage', 'growth_snapshot', 'analysis_run', 'growth_goal', 'material', 'material_citation', 'ai_job', 'change_proposal', 'proposal_evidence', 'prompt_template', 'agent_workflow', 'agent_credential', 'backup_record', 'job_posting', 'job_requirement', 'salary_benchmark', 'market_snapshot')),
   entity_id TEXT NOT NULL,
   link_source TEXT DEFAULT 'user' CHECK (link_source IN ('user', 'ai_agent', 'import', 'system')),
   is_primary INTEGER DEFAULT 0 CHECK (is_primary IN (0, 1)),
@@ -844,7 +860,7 @@ CREATE TABLE tag_link (
 
 CREATE TABLE provenance_link (
   id TEXT NOT NULL PRIMARY KEY,
-  entity_type TEXT NOT NULL CHECK (entity_type IN ('user_profile', 'target_role', 'work_history', 'attachment', 'work_domain', 'dictionary', 'dict_item', 'tag', 'tag_link', 'provenance_link', 'entity_relation', 'audit_log', 'source_document', 'source_fragment', 'import_batch', 'project', 'business_system', 'function_module', 'work_item', 'work_theme', 'theme_member', 'role_record', 'achievement_case', 'achievement_metric', 'achievement_item_link', 'capability_evidence', 'evidence_evaluation', 'evaluation_dimension', 'evaluation_level', 'capability_category', 'capability', 'capability_alias', 'personal_trait', 'trait_evidence', 'self_assessment', 'growth_stage', 'growth_snapshot', 'growth_goal', 'material', 'material_citation', 'ai_job', 'change_proposal', 'proposal_evidence', 'prompt_template', 'agent_workflow', 'agent_credential', 'backup_record', 'job_posting', 'job_requirement', 'salary_benchmark', 'market_snapshot')),
+  entity_type TEXT NOT NULL CHECK (entity_type IN ('user_profile', 'target_role', 'work_history', 'attachment', 'work_domain', 'dictionary', 'dict_item', 'tag', 'tag_link', 'provenance_link', 'entity_relation', 'audit_log', 'source_document', 'source_fragment', 'import_batch', 'project', 'business_system', 'function_module', 'work_item', 'work_theme', 'theme_member', 'role_record', 'achievement_case', 'achievement_metric', 'achievement_item_link', 'capability_evidence', 'evidence_evaluation', 'evaluation_dimension', 'evaluation_level', 'capability_category', 'capability', 'capability_alias', 'personal_trait', 'trait_evidence', 'self_assessment', 'growth_stage', 'growth_snapshot', 'analysis_run', 'growth_goal', 'material', 'material_citation', 'ai_job', 'change_proposal', 'proposal_evidence', 'prompt_template', 'agent_workflow', 'agent_credential', 'backup_record', 'job_posting', 'job_requirement', 'salary_benchmark', 'market_snapshot')),
   entity_id TEXT NOT NULL,
   field_name TEXT,
   fragment_id TEXT NOT NULL REFERENCES source_fragment(id),
@@ -1026,6 +1042,7 @@ CREATE TABLE growth_snapshot (
   metric_definitions TEXT NOT NULL,
   summary_text TEXT,
   analysis_note TEXT,
+  run_id TEXT,
   generation_trigger TEXT NOT NULL DEFAULT 'manual' CHECK (generation_trigger IN ('manual', 'scheduled', 'agent_api', 'system')),
   sample_basis TEXT,
   dimension_distribution TEXT,
@@ -1075,7 +1092,7 @@ CREATE TABLE change_proposal (
   job_id TEXT REFERENCES ai_job(id),
   batch_id TEXT,
   change_type TEXT NOT NULL CHECK (change_type IN ('create', 'update', 'merge', 'split', 'delete', 'link', 'unlink')),
-  target_entity_type TEXT NOT NULL CHECK (target_entity_type IN ('user_profile', 'target_role', 'work_history', 'attachment', 'work_domain', 'dictionary', 'dict_item', 'tag', 'tag_link', 'provenance_link', 'entity_relation', 'audit_log', 'source_document', 'source_fragment', 'import_batch', 'project', 'business_system', 'function_module', 'work_item', 'work_theme', 'theme_member', 'role_record', 'achievement_case', 'achievement_metric', 'achievement_item_link', 'capability_evidence', 'evidence_evaluation', 'evaluation_dimension', 'evaluation_level', 'capability_category', 'capability', 'capability_alias', 'personal_trait', 'trait_evidence', 'self_assessment', 'growth_stage', 'growth_snapshot', 'growth_goal', 'material', 'material_citation', 'ai_job', 'change_proposal', 'proposal_evidence', 'prompt_template', 'agent_workflow', 'agent_credential', 'backup_record', 'job_posting', 'job_requirement', 'salary_benchmark', 'market_snapshot')),
+  target_entity_type TEXT NOT NULL CHECK (target_entity_type IN ('user_profile', 'target_role', 'work_history', 'attachment', 'work_domain', 'dictionary', 'dict_item', 'tag', 'tag_link', 'provenance_link', 'entity_relation', 'audit_log', 'source_document', 'source_fragment', 'import_batch', 'project', 'business_system', 'function_module', 'work_item', 'work_theme', 'theme_member', 'role_record', 'achievement_case', 'achievement_metric', 'achievement_item_link', 'capability_evidence', 'evidence_evaluation', 'evaluation_dimension', 'evaluation_level', 'capability_category', 'capability', 'capability_alias', 'personal_trait', 'trait_evidence', 'self_assessment', 'growth_stage', 'growth_snapshot', 'analysis_run', 'growth_goal', 'material', 'material_citation', 'ai_job', 'change_proposal', 'proposal_evidence', 'prompt_template', 'agent_workflow', 'agent_credential', 'backup_record', 'job_posting', 'job_requirement', 'salary_benchmark', 'market_snapshot')),
   target_entity_id TEXT,
   proposed_payload TEXT NOT NULL,
   base_payload TEXT,
@@ -1100,7 +1117,7 @@ CREATE TABLE change_proposal (
 
 CREATE TABLE audit_log (
   id TEXT NOT NULL PRIMARY KEY,
-  entity_type TEXT NOT NULL CHECK (entity_type IN ('user_profile', 'target_role', 'work_history', 'attachment', 'work_domain', 'dictionary', 'dict_item', 'tag', 'tag_link', 'provenance_link', 'entity_relation', 'audit_log', 'source_document', 'source_fragment', 'import_batch', 'project', 'business_system', 'function_module', 'work_item', 'work_theme', 'theme_member', 'role_record', 'achievement_case', 'achievement_metric', 'achievement_item_link', 'capability_evidence', 'evidence_evaluation', 'evaluation_dimension', 'evaluation_level', 'capability_category', 'capability', 'capability_alias', 'personal_trait', 'trait_evidence', 'self_assessment', 'growth_stage', 'growth_snapshot', 'growth_goal', 'material', 'material_citation', 'ai_job', 'change_proposal', 'proposal_evidence', 'prompt_template', 'agent_workflow', 'agent_credential', 'backup_record', 'job_posting', 'job_requirement', 'salary_benchmark', 'market_snapshot')),
+  entity_type TEXT NOT NULL CHECK (entity_type IN ('user_profile', 'target_role', 'work_history', 'attachment', 'work_domain', 'dictionary', 'dict_item', 'tag', 'tag_link', 'provenance_link', 'entity_relation', 'audit_log', 'source_document', 'source_fragment', 'import_batch', 'project', 'business_system', 'function_module', 'work_item', 'work_theme', 'theme_member', 'role_record', 'achievement_case', 'achievement_metric', 'achievement_item_link', 'capability_evidence', 'evidence_evaluation', 'evaluation_dimension', 'evaluation_level', 'capability_category', 'capability', 'capability_alias', 'personal_trait', 'trait_evidence', 'self_assessment', 'growth_stage', 'growth_snapshot', 'analysis_run', 'growth_goal', 'material', 'material_citation', 'ai_job', 'change_proposal', 'proposal_evidence', 'prompt_template', 'agent_workflow', 'agent_credential', 'backup_record', 'job_posting', 'job_requirement', 'salary_benchmark', 'market_snapshot')),
   entity_id TEXT NOT NULL,
   action TEXT NOT NULL CHECK (action IN ('create', 'update', 'merge', 'split', 'delete', 'confirm', 'reject', 'export', 'import', 'restore')),
   before_payload TEXT,
@@ -1172,7 +1189,7 @@ CREATE TABLE material_citation (
   material_id TEXT NOT NULL REFERENCES material(id),
   section_key TEXT NOT NULL DEFAULT 'body',
   snippet TEXT,
-  cited_entity_type TEXT NOT NULL CHECK (cited_entity_type IN ('user_profile', 'target_role', 'work_history', 'attachment', 'work_domain', 'dictionary', 'dict_item', 'tag', 'tag_link', 'provenance_link', 'entity_relation', 'audit_log', 'source_document', 'source_fragment', 'import_batch', 'project', 'business_system', 'function_module', 'work_item', 'work_theme', 'theme_member', 'role_record', 'achievement_case', 'achievement_metric', 'achievement_item_link', 'capability_evidence', 'evidence_evaluation', 'evaluation_dimension', 'evaluation_level', 'capability_category', 'capability', 'capability_alias', 'personal_trait', 'trait_evidence', 'self_assessment', 'growth_stage', 'growth_snapshot', 'growth_goal', 'material', 'material_citation', 'ai_job', 'change_proposal', 'proposal_evidence', 'prompt_template', 'agent_workflow', 'agent_credential', 'backup_record', 'job_posting', 'job_requirement', 'salary_benchmark', 'market_snapshot')),
+  cited_entity_type TEXT NOT NULL CHECK (cited_entity_type IN ('user_profile', 'target_role', 'work_history', 'attachment', 'work_domain', 'dictionary', 'dict_item', 'tag', 'tag_link', 'provenance_link', 'entity_relation', 'audit_log', 'source_document', 'source_fragment', 'import_batch', 'project', 'business_system', 'function_module', 'work_item', 'work_theme', 'theme_member', 'role_record', 'achievement_case', 'achievement_metric', 'achievement_item_link', 'capability_evidence', 'evidence_evaluation', 'evaluation_dimension', 'evaluation_level', 'capability_category', 'capability', 'capability_alias', 'personal_trait', 'trait_evidence', 'self_assessment', 'growth_stage', 'growth_snapshot', 'analysis_run', 'growth_goal', 'material', 'material_citation', 'ai_job', 'change_proposal', 'proposal_evidence', 'prompt_template', 'agent_workflow', 'agent_credential', 'backup_record', 'job_posting', 'job_requirement', 'salary_benchmark', 'market_snapshot')),
   cited_entity_id TEXT NOT NULL,
   fragment_id TEXT REFERENCES source_fragment(id),
   citation_type TEXT NOT NULL CHECK (citation_type IN ('work_experience', 'capability', 'achievement', 'metric', 'trait', 'basic_info')),
@@ -1340,6 +1357,7 @@ CREATE INDEX idx_trait_evidence_target_id ON trait_evidence(target_id);
 CREATE INDEX idx_growth_stage_start_date ON growth_stage(start_date);
 CREATE INDEX idx_growth_stage_is_fact ON growth_stage(is_fact);
 CREATE INDEX idx_growth_snapshot_snapshot_at ON growth_snapshot(snapshot_at);
+CREATE INDEX idx_analysis_run_target_tag ON analysis_run(target_tag);
 CREATE INDEX idx_growth_goal_name ON growth_goal(name);
 CREATE INDEX idx_growth_goal_status ON growth_goal(status);
 CREATE INDEX idx_growth_goal_related_project_id ON growth_goal(related_project_id);

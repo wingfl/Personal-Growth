@@ -32,7 +32,7 @@ SCHEMA_VERSION = 2
 
 # 只有这些键会写进 config.json；其余（含任何 *_key / *_secret）一律丢弃。
 CONFIG_FIELDS = ("schema", "provider", "base_url", "model", "timeout", "max_tokens",
-                 "role_template", "theme", "ui", "privacy")
+                 "role_template", "theme", "ui", "privacy", "analysis")
 
 # 密钥在钥匙串/密文文件里的名字
 SECRET_LLM = "llm_api_key"
@@ -73,6 +73,7 @@ def defaults() -> dict:
         "theme": "system",
         "ui": {"locale": "zh-CN"},
         "privacy": {"telemetry": False},
+        "analysis": {"web": True, "search_backend": "so", "fixed_codes": []},
     }
 
 
@@ -91,7 +92,7 @@ def _coerce(key: str, value):
         except (TypeError, ValueError):
             return None
         return number if number > 0 else None
-    if key in ("ui", "privacy"):
+    if key in ("ui", "privacy", "analysis"):
         return value if isinstance(value, dict) else None
     if isinstance(value, str):
         value = value.strip()

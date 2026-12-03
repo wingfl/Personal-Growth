@@ -5,8 +5,9 @@
 阶段 2：把模板 + 从数据层汇总的档案简报交给模型，按固定结构输出分析，
         其中 scores 是可直接可视化的数值（my_score / market_demand）。
 
-判断由模型推理，接受非确定；数字（薪资分位、证据条数、样本量）来自
-数据层的原始汇总，模型只负责判断与取舍，不生成新数字。
+判断、数字与非确定结论都交给模型：scores 的 my_score / market_demand 是模型
+判断，不带依据、不显示过程统计。每次分析落 analysis_run 留版本、模板与检索原文，
+使非确定结论可回溯；growth_snapshot 通过 run_id 指向那一次运行。
 """
 import json
 import os
@@ -228,96 +229,112 @@ def _num(value, lo=0.0, hi=100.0, default=None):
         return default
 
 
+def _text(value, limit=400):
+    if value is None:
+        return ""
+    return str(value).strip()[:limit]
+
+
 def _normalize(data, template=None):
-    """模型输出规整成固定字段；scores 保留给前端画图。"""
+    """模型输出规整成定位+成长叙事；scores 保留给前端画图。
+
+    模型自报的 my_score / market_demand 原样保留（0–5，兼容 0–100），只做刻度归一；
+    不标依据、不写证据条数与样本量，判断和取舍完全由模型负责。
+    """
     if not isinstance(data, dict):
         raise AnalysisError("模型回复不是对象")
 
-    def section(key):
-        value = data.get(key)
-        return value if isinstance(value, str) else ""
+    def section(key, limit=400):
+        return _text(data.get(key), limit)
+
+    def demand5(value):
+        raw = _num(value, 0, 100, None)
+        if raw is None:
+            return None
+        return raw / 20.0 if raw > 5 else raw
 
     scores = []
     for item in data.get("scores") or []:
         if not isinstance(item, dict) or not item.get("code"):
             continue
         mine = _num(item.get("my_score"), 0, 5)
-        # market_demand 与 my_score 同为 0-5 刻度；兼容旧提示词返回的 0-100
-        raw_demand = _num(item.get("market_demand"), 0, 100)
-        demand = None if raw_demand is None else (
-            raw_demand / 20.0 if raw_demand > 5 else raw_demand)
+        demand = demand5(item.get("market_demand"))
         if mine is None or demand is None:
             continue
         scores.append({
-            "code": str(item["code"]), "name": str(item.get("name") or item["code"]),
+            "code": str(item["code"]), "name": _text(item.get("name"), 40) or str(item["code"]),
             "my_score": mine, "market_demand": demand,
         })
-    # 模板点名但模型漏掉的维度，按证据均值与市场需求兜底，保证图能画满
+    # 模板点名但模型漏掉的维度补零，保证图能画满；排序按市场需求降序
     if template:
         known = {item["code"] for item in scores}
         for code in template.get("dimensions", []):
             if code not in known:
                 scores.append({"code": code, "name": code,
                                "my_score": 0.0, "market_demand": 0.0})
-        scores.sort(key=lambda item: -item["market_demand"])
+    scores.sort(key=lambda item: -item["market_demand"])
 
-    def detail_items(key, level_field):
+    positioning = data.get("positioning")
+    positioning = {
+        "fit": _text(positioning.get("fit"), 400) if isinstance(positioning, dict) else "",
+        "risk": _text(positioning.get("risk"), 200) if isinstance(positioning, dict) else "",
+    }
+
+    growth = []
+    for item in data.get("growth") or []:
+        if not isinstance(item, dict) or not item.get("name"):
+            continue
+        growth.append({
+            "name": _text(item.get("name"), 40),
+            "from": _text(item.get("from"), 100),
+            "to": _text(item.get("to"), 100),
+            "turning_point": _text(item.get("turning_point"), 200),
+            "meaning": _text(item.get("meaning"), 200),
+        })
+
+    def items(key, with_action=False):
         out = []
         for item in data.get(key) or []:
             if not isinstance(item, dict):
                 continue
-            level = _num(item.get(level_field), 0, 5, None)
-            raw_demand = _num(item.get("market_demand"), 0, 100, None)
-            demand = None if raw_demand is None else (
-                raw_demand / 20.0 if raw_demand > 5 else raw_demand)
-            out.append({
-                "code": str(item.get("code") or ""),
-                "name": str(item.get("name") or ""),
-                level_field: level,
-                "market_demand": demand,
-                "analysis": str(item.get("analysis") or ""),
-                "evidence": str(item.get("evidence") or ""),
-            })
+            row = {
+                "code": _text(item.get("code"), 20),
+                "name": _text(item.get("name"), 40),
+                "analysis": _text(item.get("analysis"), 300),
+            }
+            if with_action:
+                row["priority"] = _num(item.get("priority"), 1, 99, 99)
+                row["action"] = _text(item.get("action"), 200)
+            out.append(row)
         return out
+
+    strengths = items("strengths")
+    gaps = items("gaps", with_action=True)
+    gaps.sort(key=lambda item: item["priority"])
+    # 同一维度不能既算优势又算差距，以差距为准（用户看到重复会当成 bug）
+    gap_codes = {item["code"] for item in gaps if item["code"]}
+    strengths = [item for item in strengths if item.get("code") not in gap_codes]
 
     steps = []
     for index, item in enumerate(data.get("next_steps") or [], 1):
         if isinstance(item, dict) and item.get("title"):
             steps.append({
-                "title": str(item["title"]), "why": str(item.get("why") or ""),
-                "action": str(item.get("action") or ""),
+                "title": _text(item["title"], 100),
+                "action": _text(item.get("action"), 300),
                 "priority": _num(item.get("priority"), 1, 99, index),
             })
-
-    gaps = detail_items("gaps", "my_level")
-    strengths = detail_items("strengths", "my_level")
-    # 同一维度不能既算优势又算差距，以差距为准（用户看到重复会当成 bug）
-    gap_codes = {item.get("code") for item in gaps if item.get("code")}
-    strengths = [item for item in strengths if item.get("code") not in gap_codes]
-    # 别只给缺点：模型漏写优势时，用分数最高、且不在差距里的维度补两条
-    if not strengths and scores:
-        pool = sorted(scores, key=lambda s: -s["my_score"])
-        for row in pool:
-            if row["code"] in gap_codes:
-                continue
-            strengths.append({
-                "code": row["code"], "name": row["name"], "my_level": row["my_score"],
-                "market_demand": row["market_demand"],
-                "analysis": "这一项在档案里有支撑，且已达到或接近市场门槛。", "evidence": "",
-            })
-            if len(strengths) >= 2:
-                break
+    steps.sort(key=lambda item: item["priority"])
 
     payload = {
         "mode": "ai",
-        "headline": section("headline"),
-        "where": section("where"),
+        "headline": section("headline", 100),
+        "positioning": positioning,
         "scores": scores,
+        "growth": growth,
         "gaps": gaps,
         "strengths": strengths,
-        "trajectory": section("trajectory"),
         "next_steps": steps,
-        "insights": section("insights"),
+        "insights": section("insights", 300),
     }
     if template:
         payload["template"] = {
@@ -328,33 +345,45 @@ def _normalize(data, template=None):
     return payload
 
 
-def _store_snapshot(store, payload, brief):
+def _store_run(store, payload, brief, tag, template, prompt, web_rows):
+    """固化本次分析的运行记录（版本/模板/检索原文），返回 run_id。"""
+    return store.insert("analysis_run", {
+        "target_tag": str(tag or ""),
+        "prompt_version": int(prompt.get("version") or 0),
+        "template_version": int(template.get("version") or 1),
+        "template_source": template.get("source") if template.get("source") in (
+            "model", "fallback", "fixed") else "model",
+        "template_snapshot": template,
+        "web_results": [
+            {"title": row.get("title"), "summary": row.get("summary")}
+            for row in (web_rows or [])
+        ],
+        "model": payload.get("model") or "",
+        "headline": payload.get("headline") or "",
+    })
+
+
+def _store_snapshot(store, payload, brief, run_id=None):
     from datetime import date
 
     months = brief.get("证据月度节奏") or []
     period_start = months[0]["month"] + "-01" if months else date.today().replace(day=1).isoformat()
     period_end = months[-1]["month"] + "-01" if months else date.today().isoformat()
-    coverage = {
-        "evidence": sum(item["count"] for item in brief.get("能力证据", [])),
-        "capabilities": len(brief.get("能力证据", [])),
-        "months": len(months),
-        "postings": brief.get("招聘市场", {}).get("samples") or 0,
-        "note": "分析师模式：判断由模型生成，数字为档案原始汇总",
-    }
     snapshot = {
         "scope_type": "global",
         "period_start": period_start,
         "period_end": period_end,
         "snapshot_at": payload.get("generated_at") or now_iso(),
         "metrics": payload,
-        "data_coverage": coverage,
+        "data_coverage": {},
         "metric_definitions": {
             "mode": "ai：两阶段（岗位推理模板 + 档案分析），结果非确定、不可复现",
-            "numbers": "市场分位与证据条数为档案原始汇总，判断与措辞由模型生成",
         },
         "summary_text": payload.get("headline") or "",
         "origin": "system",
     }
+    if run_id:
+        snapshot["run_id"] = run_id
     return store.insert("growth_snapshot", snapshot)
 
 
@@ -380,7 +409,7 @@ def _queries(tag, template):
     return websearch.capability_queries(tag, _focus(template), limit=5)
 
 
-def _web(brief, tag, template, timeout=8, existing=None):
+def _web(brief, tag, template, timeout=8, existing=None, backend=None):
     """检索并放进简报；失败静默返回空（本地优先，网络只是增强）。
 
     existing 是上一轮已经拿到的结果：补搜时接着累加，不重复计。
@@ -392,7 +421,8 @@ def _web(brief, tag, template, timeout=8, existing=None):
     except ImportError:
         return list(existing or [])
     try:
-        rows = websearch.search_many(_queries(tag, template), limit_each=2, timeout=timeout)
+        rows = websearch.search_many(_queries(tag, template), limit_each=2,
+                                     timeout=timeout, backend=backend)
     except Exception:  # noqa: BLE001 - 网络问题不该拖垮分析
         return list(existing or [])
     merged, seen = [], set()
@@ -413,8 +443,11 @@ def _web(brief, tag, template, timeout=8, existing=None):
 
 
 def run(store, llm=None, persist=False, max_tokens=4096, temperature=0.3, per_cap=2,
-        web=True, timeout=8):
-    """跑一次 AI 分析（两阶段工作流）。llm 可注入以便离线测试；persist 落快照。"""
+        web=True, timeout=8, backend=None, fixed=None):
+    """跑一次 AI 分析（两阶段工作流）。llm 可注入以便离线测试；persist 落快照。
+
+    backend 来自管理页选的检索后端；fixed 是管理页设的岗位固定分析框架。
+    """
     from .llm import LLMClient
     from . import analysis_template
 
@@ -424,14 +457,14 @@ def run(store, llm=None, persist=False, max_tokens=4096, temperature=0.3, per_ca
     # 阶段 0：联网检索（可选）。先搜再推模板，模板才知道市场侧重点。
     brief = build_brief(store, per_cap=per_cap)
     tag = _primary_tag(store, brief)
-    rows = _web(brief, tag, {}, timeout=timeout) if web else []
+    rows = _web(brief, tag, {}, timeout=timeout, backend=backend) if web else []
 
-    # 阶段 1：岗位标签 + 市场摘要 → 模型推理分析模板
-    template = analysis_template.generate(store, tag, llm=client, web=rows)
+    # 阶段 1：岗位标签 + 市场摘要 → 模型推理分析模板（或管理页固定框架）
+    template = analysis_template.generate(store, tag, llm=client, web=rows, fixed=fixed)
 
     # 阶段 1.5：按模板权重补搜关键维度（模板没出来就不补）
     if web and template.get("weights"):
-        extra = _web(brief, tag, template, timeout=timeout, existing=rows)
+        extra = _web(brief, tag, template, timeout=timeout, existing=rows, backend=backend)
         if extra:
             brief["联网参考"] = [
                 {"标题": row.get("title"), "摘要": row.get("summary")} for row in extra[:10]
@@ -453,7 +486,7 @@ def run(store, llm=None, persist=False, max_tokens=4096, temperature=0.3, per_ca
         retry = messages + [
             {"role": "assistant", "content": reply.text[:2000]},
             {"role": "user", "content": "上面这版被截断了。请重新输出完整 JSON："
-                                        "每条 analysis ≤60 字，删掉可有可无的解释，总数不超过 1800 字。"},
+                                        "按结构写全字段，每条分析一句话，删掉可有可无的解释。"},
         ]
         try:
             reply = client.chat(retry, temperature=temperature, max_tokens=max_tokens,
@@ -463,15 +496,12 @@ def run(store, llm=None, persist=False, max_tokens=4096, temperature=0.3, per_ca
             # 重试仍失败：给空结构让上层仍能渲染，不把错误抛到界面
             parsed = {}
     payload = _normalize(parsed, template=template)
-    samples = (brief.get("招聘市场") or {}).get("samples")
-    web_count = len(brief.get("联网参考") or [])
-    parts = []
-    if samples:
-        parts.append("本地招聘样本 %s 条" % samples)
-    parts.append("联网参考 %d 条" % web_count if web_count else "未联网")
-    payload["basis"] = " · ".join(parts)
     payload["generated_at"] = now_iso()
     payload["model"] = client.config.model
+    payload["prompt_version"] = int(prompt.get("version") or 0)
+    payload["template_version"] = int(template.get("version") or 1)
+    payload["template_source"] = template.get("source") or "model"
     if persist:
-        payload["snapshot_id"] = _store_snapshot(store, payload, brief)
+        payload["run_id"] = _store_run(store, payload, brief, tag, template, prompt, rows)
+        payload["snapshot_id"] = _store_snapshot(store, payload, brief, payload["run_id"])
     return payload
