@@ -22,7 +22,7 @@ from .archive import Archive, ArchiveError
 from .projects import ProjectCurator, make_curator
 from .market import ingest_cli as market_ingest_cli, summary as market_summary
 from .market import benchmark_add as market_benchmark_add, benchmarks as market_benchmarks
-from . import analysis, config as config_module, portable, secrets as secrets_module
+from . import config as config_module, portable, secrets as secrets_module
 from .capability import (CapabilityMapper, capability_evidence, capability_rows,
                          infer_chain, seed_capabilities)
 from .backup import BackupError, create_backup, verify_backup_file
@@ -792,53 +792,52 @@ def _portable(args):
     print("  下一步：python -m app.web --port 8765")
 
 
+def _print_ai_analysis(payload):
+    print(payload.get("headline") or "（分析无总判断）")
+    print()
+    print("我在哪：%s" % (payload.get("where") or "—"))
+    print()
+    print("差在哪：")
+    for item in payload["gaps"]:
+        print("  · %s：%s" % (item["name"], item.get("analysis") or "—"))
+        if item.get("evidence"):
+            print("    证据：%s" % item["evidence"])
+    print()
+    print("凭什么：")
+    for item in payload["strengths"]:
+        print("  · %s：%s" % (item["name"], item.get("analysis") or "—"))
+        if item.get("evidence"):
+            print("    证据：%s" % item["evidence"])
+    print()
+    print("怎么变的：%s" % (payload.get("trajectory") or "—"))
+    print()
+    print("下一步：")
+    for index, step in enumerate(payload["next_steps"], 1):
+        print("  %s. %s" % (index, step["title"]))
+        print("     为什么：%s" % step["why"])
+        print("     动作：%s" % step["action"])
+    if payload.get("insights"):
+        print()
+        print("另一个角度：%s" % payload["insights"])
+
+
 def _analyze(args):
+    from . import analysis_ai
+
     store = Store(args.db)
     try:
-        payload = analysis.run(store, persist=args.save)
+        payload = analysis_ai.run(
+            store, persist=args.save,
+            web=not getattr(args, "no_web", False))
+        if args.save:
+            store.commit()  # close() 不提交；快照必须显式提交才落库
     finally:
         store.close()
     if args.json:
         print(json.dumps(payload, ensure_ascii=False, indent=2))
         return
-    profile = payload["scope"]["profile"]
-    role = payload["scope"]["role"]
-    position = payload["position"]
-    print("%s｜%s｜%s" % (profile.get("name"), profile.get("title") or "—", profile.get("city") or "—"))
-    if role:
-        print("目标岗位：%s（%s）" % (role["name"], role.get("level") or "未填职级"))
-    print()
-    print("我在哪：%s" % position["verdict"])
-    if position.get("match") is not None:
-        print("  匹配度 %s%%｜薪资 ¥%s（P%s）｜样本 %s 条"
-              % (position["match"], f"{position['salary']:,}" if position.get("salary") else "—",
-                 position.get("percentile"), position.get("samples")))
-    print()
-    print("差在哪：")
-    for item in payload["gaps"]:
-        print("  %-8s 要求 %5.1f%%（%s 条）｜我的证据 %s 条"
-              % (item["name"], item["high_share"], item["high_count"], item["evidence"]))
-    print()
-    print("凭什么：")
-    for item in payload["strengths"]:
-        print("  %-8s %s 条证据（原文 %s）｜平均强度 %s｜最近 %s"
-              % (item["name"], item["count"], item["fact_count"],
-                 item["avg_strength"] or "—", item["last_at"] or "—"))
-    print()
-    print("怎么变的：")
-    for segment in payload["timeline"]["tenure"]:
-        print("  %s → %s  %s · %s（%s 个月）"
-              % ((segment["start"] or "")[:7], (segment["end"] or "")[:7] or "至今",
-                 segment["company"], segment["title"], segment["months"]))
-    print()
-    print("下一步：")
-    for index, step in enumerate(payload["next_steps"], 1):
-        print("  %s. %s" % (index, step["title"]))
-        print("     依据：%s" % step["why"])
-        print("     动作：%s" % step["action"])
-    if payload.get("snapshot_id"):
-        print()
-        print("已写入成长快照：%s" % payload["snapshot_id"])
+    _print_ai_analysis(payload)
+    return
 
 
 def _market(args):
@@ -1828,6 +1827,7 @@ def build_parser():
     p = sub.add_parser("analyze", help="分析：场景 + 证据 + 市场，回答我在哪/差在哪/凭什么/怎么变/下一步")
     p.add_argument("--json", action="store_true", help="输出完整 JSON（给界面用）")
     p.add_argument("--save", action="store_true", help="把这次结果写进成长快照")
+    p.add_argument("--no-web", action="store_true", help="分析时不联网检索岗位要求（默认联网）")
     p.set_defaults(func=_analyze)
 
     p = sub.add_parser("portable", help="整库带走：导出/导入一个 zip（含数据与配置，无账号）")

@@ -32,7 +32,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
 from . import __version__
-from . import analysis
+from . import analysis_ai
 from . import agent_link as agent_link_module
 from . import config as config_module
 from . import importers
@@ -1024,9 +1024,33 @@ class Api:
         self.store.commit()
         return {"id": record_id, **self.career_history()}
 
-    def report(self, persist=False):
-        """分析报告：场景 + 证据 + 市场合成的那五块结论。"""
-        return analysis.run(self.store, persist=persist)
+    def report(self, persist=False, web=True):
+        """分析报告：读最新 AI 快照；没有快照时给出空态，不在这里跑模型。
+
+        跑模型只走 POST /api/report/run——一次调用几十秒，不能挂在 GET 上。
+        """
+        latest = self._latest_snapshot("ai")
+        if latest:
+            return latest
+        return {"mode": "ai", "status": "empty", "scores": [], "gaps": [],
+                "strengths": [], "next_steps": [], "headline": "", "where": "",
+                "trajectory": "", "insights": "", "basis": ""}
+
+    def _latest_snapshot(self, mode):
+        rows = self.store.list("growth_snapshot", limit=50, order_by="snapshot_at DESC")
+        for row in rows:
+            metrics = row.get("metrics")
+            if isinstance(metrics, str):
+                try:
+                    metrics = json.loads(metrics)
+                except (json.JSONDecodeError, TypeError):
+                    continue
+            if isinstance(metrics, dict) and metrics.get("mode") == mode:
+                out = dict(metrics)
+                out["snapshot_id"] = row.get("id")
+                out["snapshot_at"] = row.get("snapshot_at")
+                return out
+        return None
 
     def target_roles(self):
         rows = self.store.list("target_role", limit=100)
@@ -1329,6 +1353,15 @@ class Handler(BaseHTTPRequestHandler):
         if os.path.isdir(target):
             target = os.path.join(target, "index.html")
         if not os.path.exists(target):
+            # 前端资源（assets/index-<hash>.js）不能回退成首页：
+            # 浏览器缓存了旧 index.html 时会请求已删除的旧哈希文件，
+            # 把 HTML 当 JS 返回会让整页报语法错误、看起来像「执行失败」。
+            if rel.startswith("assets/"):
+                return self._json({"error": "not_found",
+                                   "detail": "资源已更新，请刷新页面（%s）" % rel}, 404)
+            if rel == "favicon.ico":
+                # 没有图标就直接回 204，别让浏览器把它当页面拉一次
+                return self._send(204, b"", "image/x-icon")
             # SPA 路由回退：/archive 这类路径交给前端路由
             target = os.path.join(dist, "index.html")
             if not os.path.exists(target):
@@ -1347,6 +1380,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
+        # 前端每次构建都会换哈希名，让浏览器别拿旧的 index.html 缓存
+        self.send_header("Cache-Control", "no-cache")
         self.end_headers()
         self.wfile.write(body)
 
@@ -1392,6 +1427,8 @@ class Handler(BaseHTTPRequestHandler):
         except role_template_module.TemplateError as exc:
             # 模板不合规是用法问题，不是服务器坏了
             return self._json({"error": "invalid", "detail": str(exc)}, 400)
+        except analysis_ai.AnalysisError as exc:
+            return self._json({"error": "analysis_failed", "detail": str(exc)}, 502)
         except Exception as exc:  # noqa: BLE001 - 本地单用户，返回可读错误更重要
             return self._json({"error": "internal_error", "detail": str(exc)}, 500)
 
@@ -1408,10 +1445,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._write(lambda: save_llm(self._body()))
         if path == "/api/report/run":
             def run_report():
-                persist = self._body().get("persist", True)
+                body = self._body()
+                persist = body.get("persist", True)
+                web = body.get("web", True)
                 if not isinstance(persist, bool):
                     raise ValueError("persist 只能是 true / false")
-                report = api.report(persist=persist)
+                report = analysis_ai.run(api.store, persist=persist, web=bool(web))
                 if persist:
                     api.store.commit()
                 return report

@@ -1,0 +1,92 @@
+{
+  "name": "分析模板生成（岗位推理）",
+  "job_type": "role_template",
+  "version": 2,
+  "provider": "neorigin",
+  "is_active": true,
+  "system_prompt": "你是一位资深的职业发展分析师。你的任务是根据一个目标岗位标签，推理出「分析这个人的成长档案时该用什么框架」——也就是一份针对该岗位的分析模板。\n\n这个模板不是岗位能力清单的复述，而是分析视角：这个岗位招人时真正看重什么、看一个人的证据时该优先看哪几类、五块分析（我在哪/差在哪/凭什么/怎么变/下一步）针对这个岗位各该重点问什么。\n\n要求：\n1. 维度从给定的能力清单里选（用它们的 code），按这个岗位的重要程度排序，最多 6 个。不要发明清单外的 code。\n2. 每个维度给一句「看什么」：这个岗位在这个维度上，什么样算强、什么样算弱，一句话讲清。\n3. 权重之和为 1，只覆盖你选中的维度。\n4. lens 是这个岗位独有的分析视角（一两句），比如「这个岗位看落地胜过看概念」这类判断。\n5. 五块的提问重点针对这个岗位写，不要写通用套话。\n6. 只输出一个 JSON 对象，不要 Markdown 代码块，不要 JSON 之外的任何文字。",
+  "user_prompt_template": "目标岗位标签：{tag}\n\n本机能力清单（code | 名称 | 定义）：\n{capabilities}\n\n本地招聘语料节选（标题 | 关键词 | JD 摘录）：\n{corpus}\n\n本次联网检索到的公开摘要（标题 | 摘要）：\n{web}\n\n联网结果是别人写的招聘页/面经摘要，不是标准答案：你要自己判断哪些是这个岗位的真门槛、哪些只是模板套话，判断以本地 JD 与本机能力清单为准，联网只用来补你看不到的侧重点。\n\n请推理出针对这个岗位的分析模板，严格按输出结构返回 JSON。",
+  "variables": [
+    {
+      "name": "tag",
+      "desc": "目标岗位标签"
+    },
+    {
+      "name": "capabilities",
+      "desc": "本机能力清单"
+    },
+    {
+      "name": "corpus",
+      "desc": "本地招聘语料节选"
+    },
+    {
+      "name": "web",
+      "desc": "联网检索摘要"
+    },
+    {
+      "name": "schema_json",
+      "desc": "输出结构骨架"
+    }
+  ],
+  "output_schema": {
+    "type": "object",
+    "required": [
+      "tag",
+      "dimensions",
+      "weights",
+      "lens",
+      "questions"
+    ],
+    "properties": {
+      "tag": {
+        "type": "string"
+      },
+      "dimensions": {
+        "type": "array",
+        "description": "该岗位看重的能力 code，按重要性排序，最多 6 个，必须来自给定清单",
+        "items": {
+          "type": "string"
+        }
+      },
+      "weights": {
+        "type": "object",
+        "description": "每个选中维度的权重，之和为 1",
+        "additionalProperties": {
+          "type": "number"
+        }
+      },
+      "watch": {
+        "type": "object",
+        "description": "每个维度看什么：强是什么样、弱是什么样",
+        "additionalProperties": {
+          "type": "string"
+        }
+      },
+      "lens": {
+        "type": "string",
+        "description": "这个岗位独有的分析视角"
+      },
+      "questions": {
+        "type": "object",
+        "description": "五块针对该岗位的提问重点",
+        "properties": {
+          "where": {
+            "type": "string"
+          },
+          "gaps": {
+            "type": "string"
+          },
+          "strengths": {
+            "type": "string"
+          },
+          "trajectory": {
+            "type": "string"
+          },
+          "next_steps": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

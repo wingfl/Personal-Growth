@@ -1,7 +1,7 @@
 """MCP 工具定义。
 
 每个工具都是一层薄封装：调 `app/web.py` 已有的接口，把响应裁成 agent 好读的形状。
-不在这里做业务计算——分析口径留在 `app/analysis.py`，避免出现第二个真相。
+不在这里做业务计算——分析口径留在 `app/analysis_ai.py`，避免出现第二个真相。
 
 工具分两类：
 - 读：scenario_get、items_search、item_get、projects_list、capabilities_get、
@@ -472,13 +472,15 @@ def report_run(client, args):
     persist = args.get("persist", True)
     if not isinstance(persist, bool):
         raise ToolError("E_VALIDATION", "persist 只能是 true / false")
-    report = client.post("/api/report/run", {"persist": persist}, timeout=60)
+    report = client.post("/api/report/run", {"persist": persist}, timeout=180)
     return {
         "persist": persist,
         "generated_at": report.get("generated_at"),
         "snapshot_id": report.get("snapshot_id"),
-        "verdict": (report.get("position") or {}).get("verdict"),
-        "position": report.get("position"),
+        "headline": report.get("headline"),
+        "method": report.get("method"),
+        "basis": report.get("basis"),
+        "scores": report.get("scores"),
         "gaps": report.get("gaps"),
         "strengths": report.get("strengths"),
         "next_steps": report.get("next_steps"),

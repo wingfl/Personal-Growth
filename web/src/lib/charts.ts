@@ -1,4 +1,5 @@
 import type {
+  AiScore,
   CapabilitiesPayload,
   Capability,
   GrowthPayload,
@@ -6,6 +7,124 @@ import type {
   SalaryBand,
   SalaryPoint,
 } from "@/lib/api";
+
+/** 市场门槛换算成 0–100：模型给 0–5 刻度，旧快照可能是 0–100。 */
+export function demandPercent(value: number | null | undefined) {
+  if (value == null) return 0;
+  return Math.round(value > 5 ? value : (value / 5) * 100);
+}
+
+/** 我的水平 − 市场门槛，单位是百分点（正=超出，负=不足）。 */
+export function gapPercent(score: AiScore) {
+  return Math.round(((score.my_score ?? 0) / 5) * 100) - demandPercent(score.market_demand);
+}
+
+/** 分析师模式：模型给出的「我的水平 vs 市场门槛」，两条都换成 0–100 才可比。 */
+export function aiScoreOption(scores: AiScore[]) {
+  const names = scores.map((s) => s.name);
+  const mine = scores.map((s) => Math.round(((s.my_score ?? 0) / 5) * 100));
+  const demand = scores.map((s) => demandPercent(s.market_demand));
+  return {
+    grid: { left: 8, right: 16, top: 30, bottom: 4, containLabel: true },
+    tooltip: {
+      trigger: "axis",
+      axisPointer: { type: "shadow" },
+      formatter: (params: { name: string; seriesName: string; value: number }[]) =>
+        `<b>${params[0]?.name ?? ""}</b><br/>` +
+        params.map((p) => `${p.seriesName}：${p.value}%`).join("<br/>"),
+    },
+    legend: { top: 0, left: 0, itemWidth: 10, itemHeight: 10, textStyle: AXIS_LABEL },
+    xAxis: {
+      type: "value",
+      max: 100,
+      axisLabel: { ...AXIS_LABEL, formatter: "{value}%" },
+      splitLine: SPLIT_LINE,
+    },
+    yAxis: {
+      type: "category",
+      data: names,
+      inverse: true,
+      axisTick: { show: false },
+      axisLine: AXIS_LINE,
+      axisLabel: { fontSize: 12, color: "#3f3f46" },
+    },
+    series: [
+      {
+        name: "我的水平",
+        type: "bar",
+        barMaxWidth: 12,
+        barGap: "30%",
+        data: mine,
+        itemStyle: { color: "#4f46e5", borderRadius: [0, 3, 3, 0] },
+        label: { show: true, position: "right", fontSize: 11, color: "#27272a", formatter: "{c}%" },
+      },
+      {
+        name: "市场门槛",
+        type: "bar",
+        barMaxWidth: 12,
+        data: demand,
+        itemStyle: { color: "rgba(139,92,246,.38)", borderRadius: [0, 3, 3, 0] },
+        label: { show: true, position: "right", fontSize: 11, color: "#52525b", formatter: "{c}%" },
+      },
+    ],
+  };
+}
+
+/** 分析师模式：把「我的水平 − 市场要求」画成差值条，一眼看出补哪块最划算。 */
+export function aiGapOption(scores: AiScore[]) {
+  const rows = scores
+    .map((s) => ({ name: s.name, gap: gapPercent(s) }))
+    .sort((a, b) => a.gap - b.gap);
+  const span = Math.max(20, ...rows.map((r) => Math.abs(r.gap)));
+  return {
+    grid: { left: 8, right: 24, top: 8, bottom: 4, containLabel: true },
+    tooltip: {
+      trigger: "axis",
+      axisPointer: { type: "shadow" },
+      formatter: (params: { name: string; value: number }[]) => {
+        const value = params[0]?.value ?? 0;
+        const word = value < 0 ? "还差" : "超出";
+        return `<b>${params[0]?.name ?? ""}</b><br/>${word} ${Math.abs(value)} 个百分点`;
+      },
+    },
+    xAxis: {
+      type: "value",
+      min: -span,
+      max: span,
+      axisLabel: { ...AXIS_LABEL, formatter: "{value}" },
+      splitLine: SPLIT_LINE,
+      axisLine: { ...AXIS_LINE, show: false },
+    },
+    yAxis: {
+      type: "category",
+      data: rows.map((r) => r.name),
+      inverse: true,
+      axisTick: { show: false },
+      axisLine: AXIS_LINE,
+      axisLabel: { fontSize: 12, color: "#3f3f46" },
+    },
+    series: [
+      {
+        type: "bar",
+        barMaxWidth: 14,
+        data: rows.map((r) => ({
+          value: r.gap,
+          itemStyle: {
+            color: r.gap < 0 ? "#e11d48" : "#0d9488",
+            borderRadius: r.gap < 0 ? [3, 0, 0, 3] : [0, 3, 3, 0],
+          },
+          label: {
+            show: true,
+            position: r.gap < 0 ? "left" : "right",
+            fontSize: 11,
+            color: "#27272a",
+            formatter: () => (r.gap > 0 ? `+${r.gap}` : `${r.gap}`),
+          },
+        })),
+      },
+    ],
+  };
+}
 
 /** 成长轨迹：按月的新增证据（原文/推断）柱 + 能力覆盖累积线。 */
 /** 近 12 周事项柱状图：最近 4 周用实色，前面用淡色，虚线是全程均值。 */
@@ -114,7 +233,7 @@ export function growthOption(data: GrowthPayload) {
   };
 }
 
-const AXIS_LABEL = { fontSize: 12, color: "#71717a" };
+const AXIS_LABEL = { fontSize: 12, color: "#3f3f46" };
 const AXIS_LINE = { lineStyle: { color: "rgba(128,128,128,.3)" } };
 const SPLIT_LINE = { lineStyle: { color: "rgba(128,128,128,.15)" } };
 

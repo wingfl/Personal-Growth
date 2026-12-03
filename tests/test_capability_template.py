@@ -251,17 +251,25 @@ class MapWithTemplateTest(TemplateCase):
         self.assertEqual(json.loads(row["proposed_payload"])["strength"], 4)
 
 
-class AnalysisScopeTest(TemplateCase):
-    def test_role_scope_reads_market_dimensions(self):
-        from app import analysis
+class TemplateFallbackTest(TemplateCase):
+    """规则版已删除：分析模板的兜底口径仍然从角色模板的 analysis 段读。"""
+
+    def test_fallback_reads_market_dimensions(self):
+        from app import analysis_template
 
         self.save_template(make_template("测试岗位"))
-        self.store.insert("target_role", {"name": "测试岗位", "role_family": "product",
-                                          "is_primary": 1, "origin": "user"})
-        self.store.commit()
-        scope = analysis._role_scope(self.store)
-        self.assertEqual(scope["tag"], "测试岗位")
-        self.assertEqual(scope["dimensions"], ["PU1", "PU2"])
+        template = analysis_template.fallback("测试岗位", self.store)
+        self.assertEqual(template["tag"], "测试岗位")
+        self.assertEqual(template["dimensions"], ["PU1", "PU2"])
+        self.assertEqual(template["source"], "fallback")
+
+    def test_fallback_uses_capabilities_without_role_template(self):
+        from app import analysis_template
+
+        template = analysis_template.fallback("完全不存在的岗位", self.store)
+        # 角色模板也找不到时，用能力清单前 6 个兜底，权重和归一到 1
+        self.assertEqual(len(template["dimensions"]), 6)
+        self.assertAlmostEqual(sum(template["weights"].values()), 1.0, places=2)
 
     def test_match_tolerates_city_suffix(self):
         self.save_template(make_template("测试岗位"))
@@ -269,50 +277,22 @@ class AnalysisScopeTest(TemplateCase):
         self.assertIsNone(rt.match("完全不存在的岗位"))
         self.assertIsNone(rt.match(""))
 
-    def test_match_excludes_uncalibrated(self):
-        from app import analysis
 
-        item_id = self.add_item("把下单流程重做", "我重新梳理了下单流程。")
-        pu2 = next(row for row in capability_module.capabilities(self.store)
-                   if row["code"] == "PU2")
-        self.store.insert("capability_evidence", {
-            "capability_id": pu2["id"], "evidence_type": "performance",
-            "target_type": "work_item", "target_id": item_id,
-            "statement": "重做下单流程", "occurred_at": "2024-03-18",
-            "strength": 3, "origin": "user", "review_status": "confirmed",
-            "is_fact": 1,
-        })
-        self.store.commit()
-        market = {"fit": [
-            {"code": "PU1", "name": "用户洞察", "high_share": 50.0, "evidence": 0},
-            {"code": "PU2", "name": "产品设计", "high_share": 50.0, "evidence": 1},
-        ]}
-        original = analysis.market.analyze
-        analysis.market.analyze = lambda *a, **kw: dict(market)
-        try:
-            scope = {"tag": "测试岗位", "dimensions": ["PU1", "PU2"], "weights": {}}
-            _, match, detail = analysis._match(self.store, {}, {}, scope)
-        finally:
-            analysis.market.analyze = original
-        # PU1 零证据被排除：只剩 PU2，20 条封顶下 1 条证据 = 5%
-        self.assertEqual(match, 5)
-        self.assertEqual(detail["excluded"], ["PU1"])
+class MarketRelevantTest(TemplateCase):
+    def test_requirements_hit_product_roles(self):
+        from app import market
 
-    def test_no_template_keeps_legacy_behavior(self):
-        from app import analysis
+        row = {"title": "高级产品经理", "jd_text": "负责数据分析与埋点，推动跨团队协作",
+               "tags": "[]", "industry": "互联网"}
+        self.assertTrue(market.relevant(row))
+        codes = {code for code, _ in market.requirements_of(row)}
+        self.assertIn("PU3", codes)
 
-        self.assertIsNone(analysis._role_scope(self.store))
+    def test_irrelevant_titles_are_filtered(self):
+        from app import market
 
-    def test_run_reports_template_in_scope(self):
-        from app import analysis
-
-        self.save_template(make_template("测试岗位"))
-        self.store.insert("target_role", {"name": "测试岗位", "role_family": "product",
-                                          "is_primary": 1, "origin": "user"})
-        self.store.commit()
-        payload = analysis.run(self.store)
-        self.assertEqual(payload["scope"]["template"]["tag"], "测试岗位")
-        self.assertIn("match_detail", payload["position"])
+        row = {"title": "硬件工程师", "jd_text": "电路设计", "tags": "[]", "industry": "制造"}
+        self.assertFalse(market.relevant(row))
 
 
 if __name__ == "__main__":

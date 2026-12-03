@@ -18,7 +18,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 from app import capability as capability_module  # noqa: E402
-from app.analysis import run as analyze  # noqa: E402
+from app.analysis_ai import run as analyze  # noqa: E402
 from app.store import Store  # noqa: E402
 
 DB = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "data", "demo.db")
@@ -189,18 +189,18 @@ def main():
     store.commit()
     store.close()
 
-    # 5. 自检：五块结论都要有内容
-    payload = analyze(Store(DB))
-    check = {
-        "位置": payload["position"]["verdict"],
-        "差距条数": len(payload["gaps"]),
-        "优势条数": len(payload["strengths"]),
-        "月度条数": len(payload["timeline"]["months"]),
-        "建议条数": len(payload["next_steps"]),
-        "匹配度": payload["position"]["match"],
-        "证据总数": payload["coverage"]["evidence"],
-        "市场样本": payload["coverage"]["postings"],
-    }
+    # 5. 自检：分析要用的输入是否齐（分析由模型在界面里跑）
+    # 自检只做结构断言：不真调模型（会花 token，演示库不联网）
+    store = Store(DB)
+    try:
+        check = {
+            "能力证据": store.count("capability_evidence"),
+            "招聘样本": store.count("job_posting"),
+            "档案事项": store.count("work_item"),
+            "能力项": store.count("capability"),
+        }
+    finally:
+        store.close()
     print("演示库已更新：%s" % DB)
     for line in made:
         print("  " + line)

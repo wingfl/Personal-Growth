@@ -405,11 +405,31 @@ class ProposalEndToEndTest(unittest.TestCase):
 
 
     def test_report_run_persists_snapshot(self):
+        """报告只走模型版：假模型回一段 JSON，快照要落库并带上模型结论。"""
+        from unittest import mock
+
+        reply = ('{"headline":"测试总判断","where":"测试位置","scores":['
+                 '{"code":"PU3","name":"数据分析","my_score":3.0,"market_demand":3.5}],'
+                 '"gaps":[],"strengths":[],"trajectory":"","next_steps":[],"insights":""}')
+
+        class FakeClient:
+            def __init__(self):
+                self.config = type("Config", (), {"model": "fake"})()
+
+            def chat(self, messages, **kwargs):
+                return type("Reply", (), {
+                    "text": reply, "usage": {}, "model": "fake",
+                    "duration_ms": 0, "finish_reason": "stop",
+                })()
+
+        from app import llm as llm_module
+
         tool = mcp_tools.BY_NAME["report_run"]["handler"]
-        first = tool(self.client, {})
+        with mock.patch.object(llm_module, "LLMClient", lambda *a, **kw: FakeClient()):
+            first = tool(self.client, {})
         self.assertTrue(first["persist"])
-        self.assertIsNotNone(first["snapshot_id"])
-        self.assertTrue(first["verdict"])
+        self.assertEqual(first["headline"], "测试总判断")
+        self.assertTrue(first["snapshot_id"])
         store = Store(self.db)
         try:
             self.assertEqual(store.count("growth_snapshot"), 1)

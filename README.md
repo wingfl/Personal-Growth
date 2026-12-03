@@ -37,7 +37,7 @@ app/         ids.py 主键与时间、model_meta.py 模型元数据与校验、
              extract.py AI 提取与审核（第 4 步）、capability.py 能力证据、
              role_template.py 岗位模板、config.py/secrets.py 配置与密钥、
              runtime.py 运行时握手、mcp*.py MCP Server、agent_link.py 连接 agent、
-             analysis.py 分析编排、market.py 市场定位、projects.py 项目介绍、
+             analysis_ai.py 分析编排（模型分析师）、analysis_template.py 分析模板推理、market.py 市场定位、projects.py 项目介绍、
              portable.py 导出迁移、pathing.py 路径、backup.py 备份、cli.py 命令行
 tests/       327 条离线用例：第 1–7 步 + 飞书同步 + 运行时/MCP/配置/限流/岗位模板/连接 agent
 web/         本地界面：React + Vite + Tailwind + ECharts（构建到 web/dist）

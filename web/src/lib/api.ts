@@ -608,100 +608,35 @@ export type MarketPayload = {
   caveat: string;
 };
 
-export type ReportPosition = {
-  salary: number | null;
-  expected_salary: number | null;
-  p25: number | null;
-  p50: number | null;
-  p75: number | null;
-  percentile: number | null;
-  band_name: string | null;
-  next_band_at: number | null;
-  to_next_band: number | null;
-  samples: number | null;
-  high_postings: number | null;
-  match: number | null;
-  verdict: string;
-};
-
-export type ReportGap = {
-  avg_strength?: number | null;
+/** 分析师模式（两阶段模型推理）的可视化结构 */
+export type AiScore = { code: string; name: string; my_score: number; market_demand: number };
+export type AiDetail = {
   code: string;
   name: string;
-  high_share: number;
-  high_count: number;
-  evidence: number;
-  score?: number;
-  examples: string[];
+  my_level: number | null;
+  analysis: string;
+  evidence: string;
 };
-
-export type ReportStrength = {
-  code: string;
-  name: string;
-  count: number;
-  fact_count: number;
-  avg_strength: number | null;
-  last_at: string | null;
-  statement: string | null;
-  months: Record<string, number>;
-};
-
-export type ReportStep = {
-  title: string;
-  why: string;
-  action: string;
-  ref: Record<string, unknown>;
-};
-
-export type ReportTenure = {
-  company: string | null;
-  title: string | null;
-  start: string | null;
-  end: string | null;
-  is_current: boolean;
-  salary: number | null;
-  months: number | null;
-};
-
-export type ReportPayload = {
+export type AiReportPayload = {
+  mode: "ai";
+  status?: "empty";
   generated_at: string;
   snapshot_id?: string;
-  scope: {
-    profile: {
-      name: string;
-      title: string | null;
-      city: string | null;
-      industry: string | null;
-      years: number | null;
-      current_salary: number | null;
-      expected_salary: number | null;
-      target_position: string | null;
-    };
-    role: {
-      id: string;
-      name: string | null;
-      family: string | null;
-      city: string | null;
-      level: string | null;
-      keywords: string[];
-      is_primary: boolean;
-    } | null;
-  };
-  position: ReportPosition;
-  gaps: ReportGap[];
-  strengths: ReportStrength[];
-  timeline: {
-    tenure: ReportTenure[];
-    months: { month: string; count: number }[];
-    milestones: { at: string | null; title: string; note: string; kind: string }[];
-    strongest_month: { month: string; count: number } | null;
-  };
-  next_steps: ReportStep[];
-  coverage: {
-    evidence: number;
-    capabilities: number;
-    months: number;
-    postings: number;
-    note: string;
+  model?: string;
+  headline: string;
+  where: string;
+  scores: AiScore[];
+  gaps: AiDetail[];
+  strengths: AiDetail[];
+  trajectory: string;
+  next_steps: { title: string; why: string; action: string; priority: number }[];
+  insights: string;
+  basis?: string;
+  template?: {
+    tag: string;
+    dimensions: string[];
+    weights: Record<string, number>;
+    lens: string;
+    source: string;
   };
 };

@@ -1,24 +1,39 @@
-import { useState } from "react";
-import { ArrowUpRight, RefreshCw, Sparkles, Target, TrendingUp } from "lucide-react";
-import { api, useApi, type ReportPayload } from "@/lib/api";
-import { Badge } from "@/components/ui/badge";
+import { useState, type ReactNode } from "react";
+import { ArrowUpRight, Bot, RefreshCw, Sparkles, TrendingUp } from "lucide-react";
+import { api, useApi, type AiReportPayload, type AiScore } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ErrorState, PageSkeleton } from "@/components/ui/states";
-
-const money = (value: number | null | undefined) =>
-  value == null ? "—" : `¥${value.toLocaleString()}`;
-
+import { EChart } from "@/components/charts/EChart";
+import { aiGapOption, aiScoreOption, gapPercent } from "@/lib/charts";
 
 export function Report() {
-  const { data, error, loading, reload } = useApi<ReportPayload>("/api/report");
+  return (
+    <div className="space-y-5">
+      <div>
+        <h2 className="text-2xl font-semibold tracking-tight">分析报告</h2>
+        <p className="mt-1.5 text-sm text-muted-foreground">
+          由模型按目标岗位推理分析框架，再读档案给出判断；结果非确定
+        </p>
+      </div>
+      <AiView />
+    </div>
+  );
+}
+
+function AiView() {
+  const { data, error, loading, reload } = useApi<AiReportPayload>("/api/report");
   const [busy, setBusy] = useState(false);
+  const [fresh, setFresh] = useState<AiReportPayload | null>(null);
 
   async function regenerate() {
     setBusy(true);
     try {
-      await api.post<ReportPayload>("/api/report/run", {});
+      const result = await api.post<AiReportPayload>("/api/report/run", { persist: true });
+      setFresh(result);
       reload();
+    } catch (exc) {
+      void exc;
     } finally {
       setBusy(false);
     }
@@ -26,256 +41,290 @@ export function Report() {
 
   if (loading) return <PageSkeleton rows={4} />;
   if (error) return <ErrorState message={error} onRetry={reload} />;
-  if (!data) return null;
 
-  const { position, scope, gaps, strengths, timeline, next_steps } = data;
-  const role = scope.role;
-  const maxGap = gaps[0]?.high_share ?? 1;
+  // 老后端或空态没有 scores，这里防御性判空，避免 .map() 崩溃
+  const ready = (d: AiReportPayload | null): d is AiReportPayload =>
+    !!d && d.mode === "ai" && Array.isArray(d.scores) && d.scores.length > 0;
+
+  const generate = (
+    <div className="flex justify-end">
+      <Button size="sm" variant="outline" onClick={regenerate} disabled={busy}>
+        <RefreshCw className={`mr-1 h-3.5 w-3.5 ${busy ? "animate-spin" : ""}`} />
+        {busy ? "分析中…" : data && ready(data) ? "重新分析" : "开始分析"}
+      </Button>
+    </div>
+  );
+
+  if (fresh && ready(fresh)) return <AiReport data={fresh} error={null} busy={false} />;
+  if (!data) return null;
+  if (!ready(data)) {
+    return (
+      <>
+        {generate}
+        <AiReport data={null} error={null} busy={false} />
+      </>
+    );
+  }
+  return (
+    <>
+      {generate}
+      <AiReport data={data} error={null} busy={false} />
+      {"snapshot_at" in data && data.snapshot_at ? (
+        <p className="text-2xs text-muted-foreground">
+          快照时间：{String(data.snapshot_at).replace("T", " ").slice(0, 19)} · 上面的结论来自已落库的快照
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+function AiReport({
+  data,
+  error,
+  busy,
+}: {
+  data: AiReportPayload | null;
+  error: string | null;
+  busy: boolean;
+}) {
+  if (busy) return <PageSkeleton rows={4} />;
+  if (error) return <ErrorState message={error} />;
+  if (!data)
+    return (
+      <Card>
+        <CardContent className="py-10 text-center text-sm text-muted-foreground">
+          还没有分析结果。点「开始分析」，模型会按目标岗位推理分析框架，再读档案给出判断；
+          一次调用约几十秒。
+        </CardContent>
+      </Card>
+    );
+
+  const gapOf = (s: AiScore) => gapPercent(s);
+  const ranked = [...data.scores].sort((a, b) => gapOf(a) - gapOf(b));
+  const weakest = ranked[0];
+  const strongest = ranked[ranked.length - 1];
+  const lead = data.next_steps[0];
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h2 className="text-2xl font-semibold tracking-tight">分析报告</h2>
-          <p className="mt-1.5 text-sm text-muted-foreground">
-            {scope.profile.name} · {scope.profile.title} · {scope.profile.city}
-            {role ? ` ｜ 目标：${role.name}` : ""}
-          </p>
-        </div>
-        <Button size="sm" variant="outline" onClick={regenerate} disabled={busy}>
-          <RefreshCw className={`mr-1 h-3.5 w-3.5 ${busy ? "animate-spin" : ""}`} />
-          {busy ? "重算中…" : "重新分析"}
-        </Button>
-      </div>
-
+    <>
       <Card>
         <CardHeader>
           <div>
-            <CardTitle className="text-base">我现在在哪</CardTitle>
-            <p className="mt-1 text-xs text-muted-foreground">{position.verdict}</p>
+            <CardTitle className="text-lg leading-snug">{data.headline}</CardTitle>
+            <p className="mt-1 text-xs text-muted-foreground">
+              分析框架：
+              {data.template
+                ? `${data.template.tag} · ${data.template.lens || "按岗位推理"}${
+                    data.template.source === "fallback" ? "（回退模板）" : ""
+                  }`
+                : "按岗位推理"}
+              {data.basis ? ` · ${data.basis}` : ""}
+            </p>
           </div>
-          <Target className="h-4 w-4 text-muted-foreground" aria-hidden />
+          <Bot className="h-4 w-4 text-muted-foreground" aria-hidden />
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="flex flex-wrap items-baseline gap-x-6 gap-y-2">
-            <div>
-              <div className="text-xs text-muted-foreground">当前月薪</div>
-              <div className="num text-3xl font-semibold">{money(position.salary)}</div>
-            </div>
-            <div>
-              <div className="text-xs text-muted-foreground">市场位置</div>
-              <div className="num text-2xl font-semibold">
-                {position.percentile == null ? "—" : `${Math.round(position.percentile)}%`}
-              </div>
-              <div className="text-2xs text-muted-foreground">
-                {position.percentile == null
-                  ? "没有样本"
-                  : `同城同岗里，${Math.round(100 - position.percentile)}% 比你高`}
-              </div>
-            </div>
-            <div>
-              <div className="text-xs text-muted-foreground">匹配度</div>
-              <div className="num text-2xl font-semibold">
-                {position.match == null ? "—" : `${position.match}%`}
-              </div>
-              <div className="text-2xs text-muted-foreground">高薪岗位要求覆盖率</div>
-            </div>
-            <div>
-              <div className="text-xs text-muted-foreground">下一档</div>
-              <div className="num text-2xl font-semibold">{money(position.next_band_at)}</div>
-            </div>
-            <div className="ml-auto flex gap-1.5">
-              <Badge variant="outline">低位 {money(position.p25)}</Badge>
-              <Badge variant="outline">中位 {money(position.p50)}</Badge>
-              <Badge variant="outline">高位 {money(position.p75)}</Badge>
-            </div>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Figure
+              label="最缺"
+              value={weakest ? weakest.name : "—"}
+              note={weakest ? `差 ${Math.abs(gapOf(weakest))} 个百分点` : ""}
+              tone="gap"
+            />
+            <Figure
+              label="最稳"
+              value={strongest ? strongest.name : "—"}
+              note={strongest ? `${(strongest.my_score ?? 0).toFixed(1)} / 5` : ""}
+              tone="ok"
+            />
+            <Figure
+              label="先做"
+              value={lead ? lead.title : "—"}
+              note={lead ? lead.action : ""}
+              tone="plain"
+            />
           </div>
-
-          <PositionBar
-            p25={position.p25}
-            p50={position.p50}
-            p75={position.p75}
-            salary={position.salary}
-          />
-          <p className="text-2xs text-muted-foreground">
-            对照 {position.samples} 条同城同岗岗位；匹配度 = 高薪岗位要求你覆盖了多少
-          </p>
+          <details className="rounded-md border border-border bg-muted/50 px-3 py-2">
+            <summary className="cursor-pointer text-xs font-medium text-foreground/70">
+              展开判断
+            </summary>
+            <p className="mt-2 text-sm leading-relaxed">{data.where}</p>
+          </details>
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader>
-          <div>
-            <CardTitle className="text-base">差在哪</CardTitle>
-            <p className="mt-1 text-xs text-muted-foreground">
-              条越长，说明岗位越看重它；右边是你现在的能力值。条长、值低，就是该补的地方
-            </p>
-          </div>
-          <ArrowUpRight className="h-4 w-4 text-muted-foreground" aria-hidden />
-        </CardHeader>
-        <CardContent className="space-y-2.5">
-          {gaps.length === 0 ? (
-            <p className="text-sm text-muted-foreground">还没有市场样本，先去采集一批招聘数据</p>
-          ) : (
-            gaps.map((gap, index) => (
-              <div key={gap.code} className="flex items-center gap-3">
-                <span className="w-20 shrink-0 text-sm">{gap.name}</span>
-                {index === 0 ? <Badge variant="warning">最该补</Badge> : null}
-                <div className="relative h-4 flex-1 overflow-hidden rounded-full bg-muted">
-                  <div
-                    className="h-full rounded-full bg-primary/80"
-                    style={{ width: `${Math.max(3, (gap.high_share / maxGap) * 100)}%` }}
-                  />
-                </div>
-                <span className="num w-14 shrink-0 text-right text-xs text-muted-foreground">
-                  {gap.high_share}%
-                </span>
-                <span className="num w-14 shrink-0 text-right text-sm font-medium">
-                  {gap.avg_strength == null ? "—" : gap.avg_strength.toFixed(1)}
-                </span>
-              </div>
-            ))
-          )}
-        </CardContent>
-      </Card>
-
-      <div className="grid gap-5 lg:grid-cols-[1.35fr_1fr]">
+      <div className="grid gap-5 lg:grid-cols-2">
         <Card>
           <CardHeader>
-            <div>
-              <CardTitle className="text-base">凭什么</CardTitle>
-              <p className="mt-1 text-xs text-muted-foreground">
-                你已经长出来的能力，数字是强度
-              </p>
-            </div>
-            <Sparkles className="h-4 w-4 text-muted-foreground" aria-hidden />
+            <CardTitle className="text-base">我的水平 vs 市场门槛</CardTitle>
+            <ArrowUpRight className="h-4 w-4 text-muted-foreground" aria-hidden />
           </CardHeader>
-          <CardContent className="space-y-2.5">
-            {strengths.map((item) => (
-              <div key={item.code}>
-                <div className="flex items-baseline justify-between gap-2 text-sm">
-                  <span>{item.name}</span>
-                  <span
-                    className="num text-xs text-muted-foreground"
-                    title="强度 1=参与过 2=独立完成常规 3=独立负责复杂 4=定标准/带人 5=定义方向并被外部验证"
-                  >
-                    {item.avg_strength == null ? "—" : item.avg_strength.toFixed(1)} / 5
-                  </span>
-                </div>
-                <div className="mt-1 h-2 overflow-hidden rounded-full bg-muted">
-                  <div
-                    className="h-full rounded-full bg-primary/65"
-                    style={{ width: `${Math.max(2, ((item.avg_strength ?? 0) / 5) * 100)}%` }}
-                  />
-                </div>
-              </div>
-            ))}
+          <CardContent>
+            {data.scores.length === 0 ? (
+              <p className="text-sm text-muted-foreground">模型未给出维度评分</p>
+            ) : (
+              <EChart
+                option={aiScoreOption(data.scores)}
+                height={Math.max(200, data.scores.length * 46)}
+              />
+            )}
           </CardContent>
         </Card>
 
         <Card>
           <CardHeader>
-            <div>
-              <CardTitle className="text-base">怎么变的</CardTitle>
-              <p className="mt-1 text-xs text-muted-foreground">
-                任职分段
-              </p>
-            </div>
-            <TrendingUp className="h-4 w-4 text-muted-foreground" aria-hidden />
+            <CardTitle className="text-base">差多少</CardTitle>
+            <span className="text-xs text-muted-foreground">红=不足 · 绿=超出</span>
           </CardHeader>
-          <CardContent className="space-y-3">
-            <div className="space-y-2">
-              {timeline.tenure.map((item) => (
-                <div key={`${item.company}-${item.start}`} className="flex items-baseline gap-2 text-sm">
-                  <span className="num shrink-0 text-xs text-muted-foreground">
-                    {(item.start ?? "").slice(0, 7)} →{" "}
-                    {item.is_current ? "至今" : (item.end ?? "").slice(0, 7)}
-                  </span>
-                  <span className="truncate">
-                    {item.company} · {item.title}
-                  </span>
-                  {item.is_current ? <Badge variant="default">当前</Badge> : null}
-                </div>
-              ))}
-              {timeline.tenure.length === 0 ? (
-                <p className="text-sm text-muted-foreground">还没有填工作经历</p>
-              ) : null}
-            </div>
+          <CardContent>
+            {data.scores.length === 0 ? (
+              <p className="text-sm text-muted-foreground">模型未给出维度评分</p>
+            ) : (
+              <EChart
+                option={aiGapOption(data.scores)}
+                height={Math.max(200, data.scores.length * 46)}
+              />
+            )}
           </CardContent>
         </Card>
       </div>
 
+      <div className="grid gap-5 md:grid-cols-2">
+        <AiDetailCard title="差在哪" items={data.gaps} tone="gap" />
+        <AiDetailCard title="凭什么" items={data.strengths} tone="ok" />
+      </div>
+
       <Card>
         <CardHeader>
-          <div>
-            <CardTitle className="text-base">下一步</CardTitle>
-            <p className="mt-1 text-xs text-muted-foreground">
-              每条都带依据；依据来自上面的能力值与市场数字
-            </p>
-          </div>
+          <CardTitle className="text-base">下一步</CardTitle>
+          <span className="text-xs text-muted-foreground">点开看理由</span>
         </CardHeader>
-        <CardContent className="grid gap-3 md:grid-cols-3">
-          {next_steps.map((step, index) => (
-            <div key={step.title} className="rounded-md border border-border p-3">
-              <div className="flex items-baseline gap-2">
-                <span className="num text-xs text-muted-foreground">{index + 1}</span>
+        <CardContent className="space-y-2">
+          {data.next_steps.map((step, index) => (
+            <details key={step.title} className="rounded-md border border-border px-3 py-2">
+              <summary className="flex cursor-pointer items-baseline gap-2">
+                <span className="num text-xs text-foreground/50">{index + 1}</span>
                 <span className="text-sm font-medium">{step.title}</span>
-              </div>
-              <p className="mt-2 text-xs text-muted-foreground">{step.why}</p>
-              <p className="mt-1.5 text-xs">{step.action}</p>
-            </div>
+                <span className="ml-auto hidden max-w-[55%] truncate text-xs text-foreground/60 sm:block">
+                  {step.action}
+                </span>
+              </summary>
+              <p className="mt-2 text-xs leading-relaxed text-foreground/70">{step.why}</p>
+              <p className="mt-1 text-sm leading-relaxed">{step.action}</p>
+            </details>
           ))}
-          {next_steps.length === 0 ? (
-            <p className="text-sm text-muted-foreground">补齐场景与证据后再看一次</p>
+          {data.next_steps.length === 0 ? (
+            <p className="text-sm text-muted-foreground">模型未给出行动建议</p>
           ) : null}
         </CardContent>
       </Card>
 
-      <p className="text-2xs leading-relaxed text-muted-foreground">
-        名词：强度 1–5＝参与过 / 独立完成常规 / 独立负责复杂 / 定标准·带人 / 定义方向并被外部验证｜
-        市场位置＝同城同岗里你超过多少比例的岗位。
-      </p>
+      <div className="grid gap-5 md:grid-cols-2">
+        {data.trajectory ? (
+          <CollapseCard title="怎么变的" icon={<TrendingUp className="h-4 w-4 text-muted-foreground" />} text={data.trajectory} />
+        ) : null}
+        {data.insights ? (
+          <CollapseCard title="另一个角度" icon={<Sparkles className="h-4 w-4 text-muted-foreground" />} text={data.insights} />
+        ) : null}
+      </div>
+    </>
+  );
+}
+
+function Figure({
+  label,
+  value,
+  note,
+  tone,
+}: {
+  label: string;
+  value: string;
+  note: string;
+  tone: "gap" | "ok" | "plain";
+}) {
+  const color =
+    tone === "gap" ? "text-rose-600" : tone === "ok" ? "text-teal-600" : "text-foreground";
+  return (
+    <div className="rounded-md border border-border px-3 py-2">
+      <div className="text-2xs text-muted-foreground">{label}</div>
+      <div className={`mt-0.5 truncate text-sm font-semibold ${color}`}>{value}</div>
+      <div className="mt-0.5 truncate text-2xs text-foreground/60">{note}</div>
     </div>
   );
 }
 
-function PositionBar({
-  p25,
-  p50,
-  p75,
-  salary,
+function CollapseCard({
+  title,
+  icon,
+  text,
 }: {
-  p25: number | null;
-  p50: number | null;
-  p75: number | null;
-  salary: number | null;
+  title: string;
+  icon: ReactNode;
+  text: string;
 }) {
-  const values = [p25, p50, p75, salary].filter((v): v is number => v != null && v > 0);
-  if (values.length < 4) return null;
-  const min = Math.min(p25 as number, salary as number) * 0.85;
-  const max = Math.max(p75 as number, salary as number) * 1.05;
-  const at = (value: number) => `${((value - min) / (max - min)) * 100}%`;
   return (
-    <div className="relative h-10">
-      <div className="absolute top-4 h-1.5 w-full rounded-full bg-muted" />
-      <div
-        className="absolute top-4 h-1.5 rounded-full bg-primary/25"
-        style={{ left: at(p25 as number), width: `calc(${at(p75 as number)} - ${at(p25 as number)})` }}
-      />
-      {[
-        { value: p25 as number, label: "低位" },
-        { value: p50 as number, label: "中位" },
-        { value: p75 as number, label: "高位" },
-      ].map((tick) => (
-        <div key={tick.label} className="absolute top-0 -translate-x-1/2 text-center" style={{ left: at(tick.value) }}>
-          <div className="text-2xs text-muted-foreground">{tick.label}</div>
-          <div className="mx-auto mt-0.5 h-3 w-px bg-border" />
-        </div>
-      ))}
-      <div className="absolute top-2 -translate-x-1/2" style={{ left: at(salary as number) }}>
-        <div className="h-5 w-0.5 bg-primary" />
-        <div className="mt-0.5 whitespace-nowrap text-2xs font-medium">你</div>
-      </div>
-    </div>
+    <Card>
+      <details className="px-4 py-3">
+        <summary className="flex cursor-pointer items-center justify-between gap-2">
+          <span className="text-base font-semibold">{title}</span>
+          {icon}
+        </summary>
+        <p className="mt-2 text-sm leading-relaxed">{text}</p>
+      </details>
+    </Card>
+  );
+}
+
+function AiDetailCard({
+  title,
+  items,
+  tone,
+}: {
+  title: string;
+  items: AiReportPayload["gaps"];
+  tone: "gap" | "ok";
+}) {
+  const bar = tone === "gap" ? "bg-rose-500" : "bg-teal-600";
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base">{title}</CardTitle>
+        <span className="text-xs text-muted-foreground">{items.length} 项</span>
+      </CardHeader>
+      <CardContent className="space-y-2.5">
+        {items.map((item) => (
+          <details key={item.code} className="rounded-md px-1 py-0.5">
+            <summary className="cursor-pointer">
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-sm font-medium">{item.name}</span>
+                {item.my_level != null ? (
+                  <span className="num text-xs text-foreground/60">
+                    {item.my_level.toFixed(1)} / 5
+                  </span>
+                ) : null}
+              </div>
+              <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-muted">
+                <div
+                  className={`h-1 rounded-full ${bar}`}
+                  style={{ width: `${Math.min(100, Math.max(4, ((item.my_level ?? 0) / 5) * 100))}%` }}
+                />
+              </div>
+              <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-foreground/70">
+                {item.analysis}
+              </p>
+            </summary>
+            <p className="mt-1.5 text-xs leading-relaxed">{item.analysis}</p>
+            {item.evidence ? (
+              <p className="mt-1 text-2xs leading-relaxed text-foreground/60">
+                依据：{item.evidence}
+              </p>
+            ) : null}
+          </details>
+        ))}
+        {items.length === 0 ? (
+          <p className="text-sm text-muted-foreground">模型未给出该项</p>
+        ) : null}
+      </CardContent>
+    </Card>
   );
 }
