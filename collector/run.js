@@ -139,8 +139,8 @@ async function main() {
   fs.writeFileSync(outFile, all.map((x) => JSON.stringify(x)).join("\n") + (all.length ? "\n" : ""), "utf8");
   if (before) log(`合并同日已有 ${before} 条 → ${all.length} 条`);
   meta.finished_at = new Date().toISOString();
-  meta.total_unique = items.length;
-  meta.newest_published_at = items[0] && items[0].published_at || null;
+  meta.total_unique = all.length;
+  meta.newest_published_at = all[0] && all[0].published_at || null;
   fs.writeFileSync(path.join(outDir, "meta.json"), JSON.stringify(meta, null, 2), "utf8");
   log(`完成：${items.length} 条唯一岗位 → ${outFile}`);
   log(`覆盖：${meta.sources && Object.entries(meta.sources).map(([k, v]) => `${k} ${v.fetched}/${v.total ?? "?"}`).join("；")}`);
