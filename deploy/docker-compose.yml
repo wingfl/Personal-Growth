@@ -1,0 +1,42 @@
+services:
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: growth-archive:latest
+    restart: unless-stopped
+    # 只绑本机回环：公网入口一律走下面的 Caddy（自动 HTTPS）
+    ports:
+      - "127.0.0.1:8765:8765"
+    environment:
+      # 模型网关密钥：在 .env 里写 GROWTH_LLM_API_KEY，或者进界面「设置 → 模型服务」保存
+      GROWTH_LLM_API_KEY: ${GROWTH_LLM_API_KEY:-}
+      GROWTH_LLM_BASE_URL: ${GROWTH_LLM_BASE_URL:-}
+      GROWTH_LLM_MODEL: ${GROWTH_LLM_MODEL:-}
+      # 反向代理下用来放行同源写入；填你真实访问的地址
+      GROWTH_PUBLIC_ORIGIN: ${GROWTH_PUBLIC_ORIGIN:-}
+      GROWTH_BEHIND_PROXY: "1"
+      TZ: Asia/Shanghai
+    volumes:
+      # 数据库、附件、鉴权文件都在这里；备份就备份这个目录
+      - growth-data:/data
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - web
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      GROWTH_DOMAIN: ${GROWTH_DOMAIN:?请在 .env 里设置 GROWTH_DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  growth-data:
+  caddy-data:
+  caddy-config:

@@ -1,0 +1,24 @@
+services:
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      args:
+        # 主入口是 80 根路径，所以前端 base 为 "/"
+        GROWTH_BASE_PATH: /
+    image: growth-archive:latest
+    container_name: growth-web
+    restart: unless-stopped
+    # 只绑回环：公网入口走宿主机上已有的 nginx（80 已被它占用，443 待安全组放行）
+    ports:
+      - "127.0.0.1:8765:8765"
+    environment:
+      GROWTH_PUBLIC_ORIGIN: ${GROWTH_PUBLIC_ORIGIN:-}
+      GROWTH_BEHIND_PROXY: "1"
+      TZ: Asia/Shanghai
+      GROWTH_LLM_API_KEY: ${GROWTH_LLM_API_KEY:-}
+    volumes:
+      - growth-data:/data
+
+volumes:
+  growth-data:

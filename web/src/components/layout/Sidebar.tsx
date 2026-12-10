@@ -55,7 +55,7 @@ function SidebarBody({ onNavigate }: { onNavigate?: () => void }) {
         </div>
         <div className="leading-tight">
           <div className="text-sm font-semibold">个人成长档案</div>
-          <div className="text-2xs text-muted-foreground">本地 · 单机</div>
+          <div className="text-2xs text-muted-foreground">单用户 · 本地优先</div>
         </div>
       </div>
       <nav className="flex flex-col gap-4">

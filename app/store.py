@@ -13,7 +13,8 @@ from .model_meta import Model, ModelError, ValidationError
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCHEMA_SQL = os.path.join(ROOT, "schema", "schema.sql")
-DEFAULT_DB = os.path.join(ROOT, "data", "growth.db")
+# 默认库在仓库里；放到服务器/容器上时用 GROWTH_DB 指到数据卷，附件跟着库走
+DEFAULT_DB = os.environ.get("GROWTH_DB") or os.path.join(ROOT, "data", "growth.db")
 
 
 class Conflict(ModelError):

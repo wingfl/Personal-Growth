@@ -12,7 +12,8 @@
 python -m app.web --port 0 --token dev   # 界面（--port 0 随机端口，避免旧进程占位）
 python -m app.cli overview               # 终端总览
 python -m app.cli analyze --save         # 分析报告（五块结论），--save 落快照
-python -m app.mcp                        # 给外部 agent 的 MCP Server（stdio，16 工具：9 读 + 7 写）
+python -m app.mcp                        # 给外部 agent 的 MCP Server（stdio，18 工具：10 读 + 8 写）
+python -m app.cli auth status            # 访问控制：口令与 API 令牌（放服务器上时先跑）
 python tools\check_all.py               # 质量闸门（9 步）
 python tools\role_template.py check "AI 产品经理"   # 岗位模板三道体检
 ```
@@ -23,13 +24,14 @@ python tools\role_template.py check "AI 产品经理"   # 岗位模板三道体�
 
 | 路径 | 作用 |
 |---|---|
-| `app/` | 后端：store / extract / llm / capability / market / projects / roles / role_template / analysis / runtime / config / secrets / agent_link / web / cli / mcp |
+| `app/` | 后端：store / extract / llm / capability / market / projects / roles / role_template / analysis / runtime / config / secrets / auth / agent_link / web / cli / mcp |
 | `schema/model.core.json` | **数据模型唯一来源** |
 | `web/` | React + Vite + ECharts；分析报告（`/`）+ 数据页：总览/档案/能力画像/市场定位 |
 | `collector/` | 招聘采集器（Node + puppeteer-core） |
-| `docs/` | 架构、模块接口、开发规范、UI 规范、技术架构、实施计划、交接 |
+| `docs/` | 架构、模块接口、开发规范、UI 规范、技术架构、实施计划、部署与运维、交接 |
+| `deploy/` | 服务器部署：Dockerfile、compose、Caddyfile、环境变量样例、上线说明 |
 | `tools/` | `build_model.py`、`check_all.py`、`index_code.py`、`migrate_db.py`、`launch_ui.py`、`audit_llm.py`、`verify_ui.mjs`、`role_template.py` |
-| `tests/` | `unittest`，step1…step7 + runtime/mcp/config/role_template/capability_template/agent_link/llm_retry |
+| `tests/` | `unittest`，step1…step7 + runtime/mcp/config/role_template/capability_template/agent_link/llm_retry/auth |
 
 ## 约定
 
@@ -37,7 +39,7 @@ python tools\role_template.py check "AI 产品经理"   # 岗位模板三道体�
 2. 实体名中文（`项目`）、表名英文（`project`）；`store.fields(entity)` 返回中文字段定义。
 3. 写库后显式 `store.commit()`；`close()` 不提交。
 4. `app/` 禁止第三方依赖（`tests/test_engineering.py` 会查）。
-5. Web 不写档案事实：写接口只有四类——场景（身份/目标岗位/履历）、模型服务、agent 投稿（落 `pending` 建议）、连接 agent（改本机 agent 配置）；全部走 `Handler._write` 校验 Origin，监听 127.0.0.1。审核建议（确认/驳回）、批量确认与 `--set` 补字段仍走 CLI。
+5. Web 不写档案事实：写接口只有四类——场景（身份/目标岗位/履历）、模型服务、agent 投稿（落 `pending` 建议，含 `POST /api/documents/<id>/extract` 触发提取）、连接 agent（改本机 agent 配置）；全部走 `Handler._write` 校验 Origin，默认监听 127.0.0.1。审核建议（确认/驳回）、批量确认与 `--set` 补字段仍走 CLI。放到服务器上时（`deploy/`）启用口令登录（`app/auth.py`）+ API 令牌，MCP 只多 `documents_list` / `document_extract`，确认仍在服务器命令行。
 6. 界面只用 `index.css` token 与 `components/ui/*`；文案与密度按 `docs/UI设计规范.md`（一屏一问、主数唯一、不写解释性小字）。
 7. 数据可追溯：AI 建议带 `quote`/`target_id`，确认后落库；按岗位环节补全的证据标 `fact_basis`。
 8. 提交前 `python tools/check_all.py` + `python tools/index_code.py build --changed`。
@@ -57,7 +59,7 @@ python tools\role_template.py check "AI 产品经理"   # 岗位模板三道体�
 
 | 想知道什么 | 看哪里 |
 |---|---|
-| 上一个会话做到哪、下一步 | `docs/交接-2026-12-01.md`（每份交接顶部有「工作包状态一览」） |
+| 上一个会话做到哪、下一步 | `docs/交接-2026-12-09.md`（每份交接顶部有「工作包状态一览」） |
 | 分层、数据流、为什么这么设计 | `docs/系统架构.md` |
 | 模块函数与行号、CLI/API 清单 | `docs/模块与接口.md` |
 | 编码、测试、长任务纪律 | `docs/开发规范.md` |
@@ -66,6 +68,7 @@ python tools\role_template.py check "AI 产品经理"   # 岗位模板三道体�
 | 施工顺序与验收 | `docs/实施计划.md` |
 | 怎么用（安装/导入/审核/看报告/连 agent） | `docs/用户手册.md` |
 | 报错、日志、诊断包 | `docs/排障.md` |
+| 放到服务器上跑（Docker + 域名 + 口令 + MCP 令牌） | `deploy/README.md`、`docs/部署与运维.md` §11 |
 | AI 用量与 429 归因 | `docs/AI用量审计-2026-12-01.md` |
 | 代码索引 | `docs/代码索引.md` |
 

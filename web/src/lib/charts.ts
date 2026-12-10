@@ -19,6 +19,12 @@ export function gapPercent(score: AiScore) {
   return Math.round(((score.my_score ?? 0) / 5) * 100) - demandPercent(score.market_demand);
 }
 
+/** 市场门槛统一到 0–5 刻度：模型给 0–5，旧快照可能是 0–100。 */
+export function demandLevel(value: number | null | undefined) {
+  if (value == null) return 0;
+  return value > 5 ? value / 20 : value;
+}
+
 /** 分析师模式：模型给出的「我的水平 vs 市场门槛」，两条都换成 0–100 才可比。 */
 export function aiScoreOption(scores: AiScore[]) {
   const names = scores.map((s) => s.name);
@@ -132,33 +138,34 @@ export function aiGapOption(scores: AiScore[]) {
  * 点的颜色只表达一件事（不足/超出），大小表达差距绝对值。
  */
 export function aiPositionOption(scores: AiScore[]) {
-  const points = scores.map((s) => {
+  const points = scores.map((s, index) => {
     const mine = s.my_score ?? 0;
     const demand = s.market_demand ?? 0;
-    const demandVal = demand > 5 ? demand / 20 : demand;
+    const demandVal = demandLevel(demand);
     const gap = mine - demandVal;
     return {
       name: s.name,
       value: [demandVal, mine, gap],
-      symbolSize: 16 + Math.min(20, Math.abs(gap) * 8),
+      symbolSize: 18 + Math.min(16, Math.abs(gap) * 6),
       itemStyle: {
-        color: gap < 0 ? "#e11d48" : "#0d9488",
-        opacity: 0.9,
+        color: gap < 0 ? "hsl(var(--danger))" : "hsl(var(--success))",
+        opacity: 0.92,
         borderColor: "hsl(var(--card))",
         borderWidth: 1.5,
       },
+      // 名字放不下（会互相压住），点上只留序号，名字在图下方按序号排一条
       label: {
         show: true,
-        position: "top" as const,
-        distance: 6,
-        formatter: s.name,
-        fontSize: 11,
-        color: "hsl(var(--foreground))",
+        position: "inside" as const,
+        formatter: String(index + 1),
+        fontSize: 10,
+        fontWeight: "bold" as const,
+        color: "#fff",
       },
     };
   });
   return {
-    grid: { left: 8, right: 24, top: 28, bottom: 8, containLabel: true },
+    grid: { left: 46, right: 24, top: 20, bottom: 34 },
     tooltip: {
       trigger: "item" as const,
       formatter: (p: { name: string; value: number[] }) => {

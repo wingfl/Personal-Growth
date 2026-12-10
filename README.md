@@ -14,7 +14,8 @@
 | 界面 | 本地 Web UI（P0+P1+P2 部分） | ✅ `app/web.py` + `web/`（React + Vite + ECharts）+ 首次向导 |
 | 5 | 能力词典、能力证据与能力画像 | ✅ `app/capability.py` + 「能力画像」页 |
 | 6 前哨 | 就业市场样本与市场定位 | ✅ `collector/` + `app/market.py` + 「市场定位」页 |
-| 9 | Agent 接入（MCP Server + 一键连接 agent） | ✅ `app/mcp*.py` + `app/agent_link.py` + WP7 向导 |
+| 9 | Agent 接入（MCP Server + 一键连接 agent） | ✅ `app/mcp*.py`（18 工具）+ `app/agent_link.py` + WP7 向导 |
+| 线上 | 服务器部署（Docker + Caddy HTTPS + 口令登录 + API 令牌） | ✅ `deploy/` + `app/auth.py`（WP18） |
 | 6–8 | 特征画像、阶段快照/成长曲线、成果与材料 | ⬜ 未开始 |
 | 10 | 备份迁移与安全验证 | ◐ 备份校验与迁移导出已做，安全验证待补 |
 
@@ -36,10 +37,11 @@ app/         ids.py 主键与时间、model_meta.py 模型元数据与校验、
              feishu.py 飞书只读接入、feishu_import.py 飞书资料同步、
              extract.py AI 提取与审核（第 4 步）、capability.py 能力证据、
              role_template.py 岗位模板、config.py/secrets.py 配置与密钥、
-             runtime.py 运行时握手、mcp*.py MCP Server、agent_link.py 连接 agent、
+             runtime.py 运行时握手、auth.py 口令/会话/令牌、mcp*.py MCP Server、agent_link.py 连接 agent、
              analysis_ai.py 分析编排（模型分析师）、analysis_template.py 分析模板推理、market.py 市场定位、projects.py 项目介绍、
              portable.py 导出迁移、pathing.py 路径、backup.py 备份、cli.py 命令行
-tests/       327 条离线用例：第 1–7 步 + 飞书同步 + 运行时/MCP/配置/限流/岗位模板/连接 agent
+tests/       离线用例：第 1–7 步 + 飞书同步 + 运行时/MCP/配置/限流/岗位模板/连接 agent/访问控制
+deploy/      服务器部署：Dockerfile、docker-compose.yml、Caddyfile、.env.example、README（上线步骤）
 web/         本地界面：React + Vite + Tailwind + ECharts（构建到 web/dist）
 样例资料/    演示用的示例资料（内容已标注「示例」）
 data/        growth.db（本地档案库）与 attachments/（原始文件副本）

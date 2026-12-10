@@ -12,8 +12,8 @@
   6. 个人特征画像                ⬜
   7. 成长曲线与阶段分析          ⬜
   8. 成果案例与材料生成          ⬜
-  9. API / MCP / CLI 接入        ✅ CLI + HTTP API + MCP Server（16 工具：9 读 + 7 写）+ 一键连接 agent
- 10. 备份迁移与安全验证          ◐ 备份与校验、迁移与导出已做（app/backup.py、app/portable.py）；安全验证待补
+  9. API / MCP / CLI 接入        ✅ CLI + HTTP API + MCP Server（18 工具：10 读 + 8 写）+ 一键连接 agent
+ 10. 备份迁移与安全验证          ✅ 备份与校验、迁移导出（app/backup.py、app/portable.py）；访问控制（app/auth.py）与服务器部署（deploy/）
 
 横切：app/logging.py（统一日志）、app/backup.py（备份与校验）、app/feishu*.py（飞书只读接入与同步）、
 app/config.py（单一配置来源）+ app/secrets.py（密钥进系统钥匙串）；
@@ -24,8 +24,11 @@ __version__ = "1.0.0"
 
 __all__ = [
     "agent_link",
-    "analysis",
+    "ai_insight",
+    "analysis_ai",
+    "analysis_template",
     "archive",
+    "auth",
     "backup",
     "capability",
     "cli",
@@ -52,4 +55,5 @@ __all__ = [
     "secrets",
     "store",
     "web",
+    "websearch",
 ]

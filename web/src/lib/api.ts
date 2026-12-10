@@ -172,6 +172,9 @@ declare global {
   }
 }
 
+/** 部署在子路径时（vite base）所有接口都要带前缀 */
+const BASE = import.meta.env.BASE_URL.replace(/\/$/, "");
+
 /** 令牌由服务端注入到 index.html；没有就退回本地开发的老行为 */
 function authHeaders(): Record<string, string> {
   const token = typeof window === "undefined" ? undefined : window.__GROWTH_TOKEN__;
@@ -179,7 +182,7 @@ function authHeaders(): Record<string, string> {
 }
 
 async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(path, {
+  const response = await fetch(BASE + path, {
     signal,
     headers: { Accept: "application/json", ...authHeaders() },
   });
@@ -229,7 +232,7 @@ export function useApi<T>(path: string): AsyncState<T> {
 }
 
 async function send<T>(path: string, method: "POST" | "DELETE", body?: unknown): Promise<T> {
-  const response = await fetch(path, {
+  const response = await fetch(BASE + path, {
     method,
     headers: { "Content-Type": "application/json", Accept: "application/json", ...authHeaders() },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -391,6 +394,8 @@ export type DiagnoseReport = {
   model: { path: string; version: string; entities: number; enums: number };
   database: { path: string; exists: boolean };
   migration: { needed: boolean; done: boolean };
+  /** 访问控制（服务器部署时才有意义）：口令是否启用、有效 API 令牌数 */
+  auth: { enabled: boolean; path: string; password_updated_at: string | null; token_count: number };
   mcp: {
     available: boolean;
     command: string;

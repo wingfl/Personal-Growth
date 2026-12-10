@@ -58,8 +58,8 @@ class ProtocolTest(unittest.TestCase):
             "scenario_get", "scenario_set", "items_search", "item_get", "projects_list",
             "capabilities_get", "market_position", "report_get",
             "role_template_get", "diagnose", "llm_test",
-            "items_propose", "document_import", "report_run",
-            "role_template_generate", "template_check",
+            "items_propose", "document_import", "document_extract", "documents_list",
+            "report_run", "role_template_generate", "template_check",
         })
         for tool in reply["result"]["tools"]:
             self.assertEqual(tool["inputSchema"]["type"], "object")
@@ -504,14 +504,23 @@ class ToolRegistryTest(unittest.TestCase):
             self.assertNotIn("confirm", tool["name"])
 
     def test_write_tools_are_proposals_only(self):
-        """写工具只有四件：两件落提案、一件重算报告、一件改场景，都不碰档案事实。"""
+        """写工具只落提案、重算报告、改场景、跑提取，都不碰档案事实。"""
         names = {tool["name"] for tool in mcp_tools.TOOLS}
-        for name in ("items_propose", "document_import", "report_run", "scenario_set"):
+        for name in ("items_propose", "document_import", "document_extract",
+                     "report_run", "scenario_set"):
             self.assertIn(name, names)
         for tool in mcp_tools.TOOLS:
-            if tool["name"] in ("items_propose", "document_import", "report_run",
-                                "scenario_set"):
+            if tool["name"] in ("items_propose", "document_import", "document_extract",
+                                "report_run", "scenario_set"):
                 self.assertEqual(tool["inputSchema"]["type"], "object")
+
+    def test_extract_tool_never_confirms(self):
+        """提取工具只能调提取接口：不得出现确认/建议审核这类落库路径。"""
+        source = inspect.getsource(mcp_tools.document_extract)
+        self.assertIn("/extract", source)
+        for forbidden in ("/api/proposals", "/api/items/confirm", "/api/confirm",
+                          "Review(", "confirm_batch"):
+            self.assertNotIn(forbidden, source)
 
     def test_scenario_set_does_not_touch_archives(self):
         """场景写接口只允许 /api/profile 与 /api/target-roles，不得出现提案/档案路径。"""
@@ -596,6 +605,66 @@ class ProposeToolTest(unittest.TestCase):
         path, body, timeout = client.post_calls[0]
         self.assertEqual(path, "/api/documents/import")
         self.assertEqual(body["duplicate_handling"], "skip")
+
+    def test_documents_list_trims_fields(self):
+        client = FakeClient(payloads={"/api/documents": {
+            "total": 1, "offset": 0, "limit": 50,
+            "items": [{"id": "d1", "title": "2026 第 47 周周报",
+                       "doc_type": "weekly_report", "period_start": "2026-11-16",
+                       "period_end": "2026-11-22", "fragment_count": 4,
+                       "proposal_counts": {"pending": 2, "confirmed": 3}}],
+        }})
+        reply = server_with(client).handle({
+            "jsonrpc": "2.0", "id": 14, "method": "tools/call",
+            "params": {"name": "documents_list", "arguments": {}},
+        })
+        payload = reply["result"]["structuredContent"]
+        self.assertEqual(payload["total"], 1)
+        self.assertEqual(payload["items"][0]["id"], "d1")
+        self.assertEqual(payload["items"][0]["fragment_count"], 4)
+        self.assertEqual(payload["items"][0]["proposals"]["pending"], 2)
+
+    def test_document_extract_requires_document_id(self):
+        reply = server_with(FakeClient()).handle({
+            "jsonrpc": "2.0", "id": 15, "method": "tools/call",
+            "params": {"name": "document_extract", "arguments": {}},
+        })
+        self.assertTrue(reply["result"]["isError"])
+        self.assertEqual(reply["result"]["structuredContent"]["error"]["code"], "E_VALIDATION")
+
+    def test_document_extract_posts_and_keeps_pending(self):
+        client = FakeClient(posts={
+            "/api/documents/d1/extract": {
+                "job_id": "j1", "batch_id": "b1", "proposal_count": 3,
+                "proposal_ids": ["p1", "p2", "p3"], "model": "fake-model",
+                "duration_ms": 1234, "usage": {"total": 100},
+                "coverage": {"used": 4, "total": 4}, "notes": "",
+            }})
+        reply = server_with(client).handle({
+            "jsonrpc": "2.0", "id": 16, "method": "tools/call",
+            "params": {"name": "document_extract",
+                       "arguments": {"document_id": "d1", "force": True}},
+        })
+        self.assertFalse(reply["result"]["isError"])
+        payload = reply["result"]["structuredContent"]
+        self.assertEqual(payload["proposal_count"], 3)
+        self.assertIn("ai confirm", payload["next"])
+        path, body, timeout = client.post_calls[0]
+        self.assertEqual(path, "/api/documents/d1/extract")
+        self.assertTrue(body["force"])
+        self.assertGreaterEqual(timeout, 300)
+
+    def test_document_extract_reports_skip(self):
+        client = FakeClient(posts={"/api/documents/d1/extract": {
+            "skipped": True, "document_id": "d1", "reason": "已经提取过",
+            "last_extracted_at": "2026-12-01T00:00:00Z"}})
+        reply = server_with(client).handle({
+            "jsonrpc": "2.0", "id": 17, "method": "tools/call",
+            "params": {"name": "document_extract", "arguments": {"document_id": "d1"}},
+        })
+        payload = reply["result"]["structuredContent"]
+        self.assertTrue(payload["skipped"])
+        self.assertIn("force", payload["next"])
 
 
 class RoleTemplateToolTest(unittest.TestCase):

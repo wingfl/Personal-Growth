@@ -145,16 +145,33 @@ function AiReport({ data }: { data: AiReportPayload | null }) {
           <div>
             <CardTitle className="text-base">定位：我的水平 vs 市场门槛</CardTitle>
             <CardDescription>
-              每个点是一项能力：虚线上方=超出门槛，下方=不足；点越大差距越大
+              每个点是一项能力，编号对应下方清单；虚线上方=超出门槛，下方=不足；点越大差距越大
             </CardDescription>
           </div>
           <span className="flex items-center gap-3 text-2xs text-muted-foreground">
-            <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-teal-600" />超出</span>
-            <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-rose-600" />不足</span>
+            <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-success" />超出</span>
+            <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-danger" />不足</span>
           </span>
         </CardHeader>
-        <CardContent>
-          <EChart option={aiPositionOption(data.scores)} height={Math.max(280, 46 * data.scores.length)} />
+        <CardContent className="space-y-4">
+          <EChart option={aiPositionOption(data.scores)} height={Math.max(300, 40 * data.scores.length)} />
+          <ol className="grid gap-x-6 gap-y-1.5 text-xs sm:grid-cols-2 lg:grid-cols-3">
+            {data.scores.map((score, index) => {
+              const gap = gapPercent(score);
+              return (
+                <li key={score.code || score.name} className="flex items-baseline gap-2">
+                  <span className="w-3 shrink-0 tabular-nums text-muted-foreground">{index + 1}</span>
+                  <span className="whitespace-nowrap font-medium">{score.name}</span>
+                  <span className="text-muted-foreground">
+                    我 {(score.my_score ?? 0).toFixed(1)} / 门槛 {(score.market_demand ?? 0).toFixed(1)}
+                  </span>
+                  <span className={gap < 0 ? "text-danger" : "text-success"}>
+                    {gap < 0 ? `差 ${Math.abs(gap)}` : `超 ${gap}`}
+                  </span>
+                </li>
+              );
+            })}
+          </ol>
         </CardContent>
       </Card>
 

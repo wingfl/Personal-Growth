@@ -1,0 +1,26 @@
+# Caddy 反向代理：自动申请并续期 Let's Encrypt 证书，顺便加几个安全头。
+# 域名来自 docker compose 的 GROWTH_DOMAIN 环境变量。
+{$GROWTH_DOMAIN} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "same-origin"
+		-Server
+	}
+
+	# 应用是单用户、长连接很少：直接把真实协议头带进去，应用据此给 Cookie 加 Secure
+	reverse_proxy web:8765 {
+		header_up X-Forwarded-Proto {scheme}
+		header_up X-Real-IP {remote_host}
+	}
+
+	log {
+		output file /data/access.log {
+			roll_size 10MiB
+			roll_keep 5
+		}
+	}
+}

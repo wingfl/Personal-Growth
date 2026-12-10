@@ -23,6 +23,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from app import runtime  # noqa: E402
 from app.web import make_server  # noqa: E402
 
 
@@ -85,7 +86,10 @@ def main() -> int:
 
     ensure_dist()
     port = free_port(args.port)
-    server = make_server(args.db, port)
+    # 与 `python -m app.web --port 0 --token` 同一套握手：写 runtime.json，
+    # MCP Server 靠它找到后端，不用把端口和令牌写死在 agent 配置里。
+    token = runtime.new_token()
+    server = make_server(args.db, port, token=token)
     port = server.server_address[1]
     thread = threading.Thread(target=server.serve_forever, name="web", daemon=True)
     thread.start()
@@ -96,13 +100,20 @@ def main() -> int:
         print(f"[启动] {port} 端口被残留进程占用，改用随机端口。")
         server.shutdown()
         server.server_close()
-        server = make_server(args.db, 0)
+        server = make_server(args.db, 0, token=token)
         port = server.server_address[1]
         thread = threading.Thread(target=server.serve_forever, name="web", daemon=True)
         thread.start()
         url = f"http://127.0.0.1:{port}/"
+
+    runtime_path = runtime.app_dirs()["runtime"]
+    runtime.write_runtime(runtime_path, {
+        "port": port, "token": token, "url": url, "db": str(args.db),
+        "pid": os.getpid(),
+    })
     print(f"[启动] 界面已就绪：{url}")
     print(f"[启动] 数据库：{args.db}")
+    print(f"[启动] agent 接入：{runtime_path}")
     print("[启动] 关闭这个窗口或按 Ctrl+C 结束。")
     if not args.no_browser:
         threading.Timer(0.4, lambda: webbrowser.open(url)).start()
@@ -112,6 +123,8 @@ def main() -> int:
     except KeyboardInterrupt:
         print("\n[退出] 正在关闭……")
         server.shutdown()
+    finally:
+        runtime.clear_runtime(runtime_path, pid=os.getpid())
     return 0
 
 

@@ -22,6 +22,7 @@ from .archive import Archive, ArchiveError
 from .projects import ProjectCurator, make_curator
 from .market import ingest_cli as market_ingest_cli, summary as market_summary
 from .market import benchmark_add as market_benchmark_add, benchmarks as market_benchmarks
+from . import auth as auth_module
 from . import config as config_module, portable, secrets as secrets_module
 from .capability import (CapabilityMapper, capability_evidence, capability_rows,
                          infer_chain, seed_capabilities)
@@ -1075,6 +1076,68 @@ def _config(args):
     raise ValueError("未知动作：%s" % action)
 
 
+def _auth(args):
+    """访问控制：设口令、发 API 令牌、看当前状态。服务器上线前后都用它。"""
+    action = args.action
+    if action == "status":
+        described = auth_module.describe()
+        print("访问口令：%s" % ("已设置（%s）" % described["password_updated_at"]
+                              if described["enabled"] else "未设置（本机单用户模式）"))
+        print("  鉴权文件：%s" % described["path"])
+        print("  API 令牌：%d 个有效" % described["token_count"])
+        for item in described["tokens"]:
+            print("    · %s｜%s｜最近使用 %s"
+                  % (item["id"], item["name"], item.get("last_used_at") or "从未"))
+        return
+
+    if action == "password":
+        password = args.password
+        if not password:
+            raise ValueError("请用 --password 给出口令（至少 %d 位）"
+                             % auth_module.MIN_PASSWORD)
+        result = auth_module.set_password(password)
+        print("✓ 已设置访问口令（%s）" % result["updated_at"])
+        print("  鉴权文件：%s（0600，不进备份包）" % result["path"])
+        print("  已登录的浏览器全部失效，需要重新登录。")
+        return
+
+    if action == "clear":
+        if not args.yes:
+            raise ValueError("清除口令会让界面重新变成「谁都能打开」；确认请加 --yes")
+        removed = auth_module.clear_password()
+        print("✓ 已清除访问口令" if removed else "本来就没有设过口令")
+        return
+
+    if action == "token":
+        if args.token_action == "create":
+            result = auth_module.create_token(args.name or "未命名令牌")
+            print("✓ 已创建 API 令牌：%s（%s）" % (result["name"], result["id"]))
+            print("  令牌只显示这一次，请现在抄走：")
+            print("  %s" % result["token"])
+            print("  用法：Authorization: Bearer <令牌>；MCP 客户端设 GROWTH_TOKEN")
+            return
+        if args.token_action == "list":
+            items = auth_module.list_tokens()
+            if not items:
+                print("还没有 API 令牌")
+                return
+            for item in items:
+                state = "已吊销" if item.get("revoked_at") else "有效"
+                print("%s｜%s｜%s｜最近使用 %s"
+                      % (item["id"], item["name"], state,
+                         item.get("last_used_at") or "从未"))
+            return
+        if args.token_action == "revoke":
+            if not args.id:
+                raise ValueError("请给 --id")
+            print("✓ 已吊销令牌 %s" % args.id if auth_module.revoke_token(args.id)
+                  else "没找到这个令牌（或已吊销）：%s" % args.id)
+            return
+        raise ValueError("未知动作：%s" % args.token_action)
+
+    raise ValueError("未知动作：%s" % action)
+
+
 def _ai_usage(args):
     """看用量账本：每次调用的 token、耗时、失败码，以及按功能的均值。"""
     import json as _json
@@ -1871,9 +1934,33 @@ def build_parser():
     c = cq.add_parser("migrate", help="把旧版 data/llm.json 搬进 config.json + 系统钥匙串")
     c.set_defaults(func=_config)
 
+    p = sub.add_parser("auth", help="访问控制：设口令、发 API 令牌、看状态（放服务器上时先跑这个）")
+    aq = p.add_subparsers(dest="action", required=True)
+
+    q = aq.add_parser("status", help="查看是否设了口令、有哪些 API 令牌")
+    q.set_defaults(func=_auth)
+
+    q = aq.add_parser("password", help="设置或修改访问口令（改完已登录的浏览器全部失效）")
+    q.add_argument("--password", help="口令明文（至少 %d 位）" % auth_module.MIN_PASSWORD)
+    q.set_defaults(func=_auth)
+
+    q = aq.add_parser("clear", help="清除访问口令，回到本机单用户模式")
+    q.add_argument("--yes", action="store_true", help="确认执行")
+    q.set_defaults(func=_auth)
+
+    q = aq.add_parser("token", help="API 令牌：创建 / 列出 / 吊销（给 MCP 与脚本用）")
+    tq = q.add_subparsers(dest="token_action", required=True)
+    t = tq.add_parser("create", help="新建令牌；明文只显示这一次")
+    t.add_argument("--name", default="", help="令牌名称，如 dsh / 手机快捷指令")
+    t.set_defaults(func=_auth)
+    t = tq.add_parser("list", help="列出令牌（不含明文）")
+    t.set_defaults(func=_auth)
+    t = tq.add_parser("revoke", help="吊销一个令牌")
+    t.add_argument("--id", required=True, help="令牌 id（list 里能看到）")
+    t.set_defaults(func=_auth)
+
     p = sub.add_parser("ai", help="AI 提取与建议审核（第 4 步，需要模型网关）")
     ai = p.add_subparsers(dest="action", required=True)
-
     q = ai.add_parser("seed", help="把 prompts/*.json 写入提示词模板与 Agent 工作流")
     q.set_defaults(func=_ai_seed)
 

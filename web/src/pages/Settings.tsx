@@ -372,6 +372,8 @@ function SelfCheck() {
               <Row label="数据模型" value={`${data.model.entities} 实体 / ${data.model.enums} 枚举`} />
               <Row label="密钥存储" value={keyStore} />
               <Row label="密钥来源" value={data.config.key_source ?? "未找到"} />
+              <Row label="访问口令" value={data.auth?.enabled ? "已设置" : "未设置（本机模式）"} />
+              <Row label="API 令牌" value={`${data.auth?.token_count ?? 0} 个有效`} />
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <Badge variant={data.mcp.connected ? "success" : "warning"}>

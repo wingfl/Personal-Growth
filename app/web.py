@@ -1,8 +1,11 @@
 # -*- coding: utf-8 -*-
-"""本地 Web 界面：静态页 + JSON API（读 + 少量同源写接口）。
+"""Web 界面：静态页 + JSON API（读 + 少量同源写接口）。
 
 形态：`python -m app.web --db data/growth.db --port 8765`
-- 只监听 127.0.0.1，单用户本地使用，不做登录；
+- 默认只监听 127.0.0.1；放到服务器上时用 `--host 0.0.0.0` 并先设访问口令；
+- 访问控制三档（见 `app/auth.py`）：浏览器走签名 Cookie 会话，脚本与 MCP 走
+  `Authorization: Bearer <API 令牌>`，本地外壳走启动时的一次性 token。
+  没设口令时保持原来的「本机单用户、不登录」行为；
 - 不直接写档案事实。写接口只有四类：
   1. 「场景」——身份、目标岗位、履历（POST/PATCH/DELETE）。它们是分析时的输入参数，
      不是档案事实；
@@ -35,11 +38,13 @@ from . import __version__
 from . import ai_insight
 from . import analysis_ai
 from . import agent_link as agent_link_module
+from . import auth as auth_module
 from . import config as config_module
 from . import importers
 from . import role_template as role_template_module
 from . import secrets as secrets_module
 from .extract import ENGINE_FIELDS, IGNORED_KEYS, NAME_FIELD
+from .extract import Extraction, ExtractError
 from .ids import now_iso
 from .model_meta import Model as ModelMeta
 from .model_meta import ValidationError
@@ -50,6 +55,73 @@ from .store import Conflict, ModelError, NotFound, Store
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_DIST = os.path.join(ROOT, "web", "dist")
 APP_VERSION = __version__
+
+LOGIN_HTML = """<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>登录 · 个人成长档案</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin:0; min-height:100vh; display:grid; place-items:center;
+         font:15px/1.6 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
+         background:#f7f7f9; color:#111; }
+  @media (prefers-color-scheme: dark) { body { background:#0e0e11; color:#f2f2f5; } }
+  form { width:min(360px,88vw); padding:28px; border-radius:14px; background:#fff;
+         box-shadow:0 12px 40px rgba(0,0,0,.10); }
+  @media (prefers-color-scheme: dark) { form { background:#17171c; box-shadow:0 12px 40px rgba(0,0,0,.5); } }
+  h1 { margin:0 0 4px; font-size:19px; }
+  p.sub { margin:0 0 20px; font-size:13px; opacity:.65; }
+  label { display:block; font-size:13px; margin:14px 0 6px; opacity:.8; }
+  input[type=password] { width:100%; box-sizing:border-box; height:40px; padding:0 12px;
+         border-radius:9px; border:1px solid rgba(127,127,127,.4); background:transparent;
+         color:inherit; font-size:15px; }
+  input[type=password]:focus { outline:2px solid rgba(99,91,255,.35); border-color:#635bff; }
+  .row { display:flex; align-items:center; gap:8px; margin-top:14px; font-size:13px; opacity:.85; }
+  button { width:100%; height:40px; margin-top:18px; border:0; border-radius:9px;
+         background:#635bff; color:#fff; font-size:15px; cursor:pointer; }
+  button:disabled { opacity:.6; cursor:default; }
+  .err { margin-top:14px; font-size:13px; color:#c02626; min-height:20px; }
+</style>
+</head>
+<body>
+<form id="f" autocomplete="on">
+  <h1>个人成长档案</h1>
+  <p class="sub">输入访问口令后进入（v{{APP_VERSION}}）</p>
+  <label for="p">访问口令</label>
+  <input id="p" type="password" autocomplete="current-password" required autofocus>
+  <div class="row"><input id="r" type="checkbox"> 记住我（30 天）</div>
+  <button id="b" type="submit">进入</button>
+  <div class="err" id="e"></div>
+</form>
+<script>
+document.getElementById("f").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const button = document.getElementById("b");
+  const error = document.getElementById("e");
+  button.disabled = true; error.textContent = "";
+  try {
+    const BASE = "{{BASE}}";
+    const reply = await fetch(BASE + "/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ password: document.getElementById("p").value,
+                             remember: document.getElementById("r").checked }),
+    });
+    const body = await reply.json().catch(() => ({}));
+    if (!reply.ok) throw new Error(body.detail || ("登录失败（" + reply.status + "）"));
+    const next = new URLSearchParams(location.search).get("next") || "/";
+    location.replace(BASE + (next.startsWith("/") ? next : "/"));
+  } catch (exc) {
+    error.textContent = exc.message;
+    button.disabled = false;
+  }
+});
+</script>
+</body>
+</html>
+"""
 
 
 def _week_start(value):
@@ -1548,6 +1620,7 @@ def diagnose(db_path=None):
                   "entities": len(model.entities), "enums": len(model.enums)},
         "database": {"path": db, "exists": os.path.exists(db)},
         "migration": {"needed": described["legacy_has_key"], "done": bool(migrated)},
+        "auth": auth_module.describe(),
         "mcp": {
             "available": True,
             "command": "python -m app.mcp",
@@ -1578,26 +1651,50 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         for key, value in (extra or {}).items():
             self.send_header(key, value)
+        self._security_headers()
         self.end_headers()
         self.wfile.write(body)
 
-    def _json(self, payload, status=200):
-        self._send(status, payload)
+    def _json(self, payload, status=200, extra=None):
+        self._send(status, payload, extra=extra)
 
     # ---- 访问控制 ----------------------------------------------------
     def _authorized(self):
-        """带 token 启动时必须带令牌；不带 token 的旧用法照常放行（127.0.0.1 单用户）。"""
+        """三层校验：外壳一次性 token → API 令牌 → 浏览器会话 Cookie。
+
+        一个都没配置（既没口令也没 --token）时保持原来的本地行为：放行。
+        """
         token = getattr(self.server, "token", None)
-        if not token:
-            return True
         header = self.headers.get("Authorization") or ""
-        if header.startswith("Bearer ") and header[7:].strip() == token:
-            return True
-        return (self.headers.get("X-Growth-Token") or "") == token
+        if token:
+            if header.startswith("Bearer ") and header[7:].strip() == token:
+                return True
+            if (self.headers.get("X-Growth-Token") or "") == token:
+                return True
+        if header.startswith("Bearer "):
+            if auth_module.verify_token(header[7:].strip()):
+                return True
+        if auth_module.enabled():
+            return self._session() is not None
+        return not token
+
+    def _session(self):
+        cookie = self.headers.get("Cookie") or ""
+        for part in cookie.split(";"):
+            name, _, value = part.strip().partition("=")
+            if name == auth_module.COOKIE_NAME:
+                return auth_module.read_session(value.strip())
+        return None
 
     def _deny(self):
-        return self._json({"error": "unauthorized",
-                           "detail": "这轮服务启动了访问令牌，请求需要 Authorization: Bearer <token>"}, 401)
+        return self._json({"error": "unauthorized", "login": auth_module.enabled(),
+                           "detail": "需要登录：先访问 /login，或用 Authorization: Bearer <令牌>"}, 401)
+
+    def _security_headers(self):
+        """所有响应都带的几个头；HTTPS 由反向代理终结，HSTS 交给代理加。"""
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "same-origin")
 
     def _static(self, path):
         dist = self.server.dist
@@ -1637,6 +1734,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         # 前端每次构建都会换哈希名，让浏览器别拿旧的 index.html 缓存
         self.send_header("Cache-Control", "no-cache")
+        self._security_headers()
         self.end_headers()
         self.wfile.write(body)
 
@@ -1659,12 +1757,74 @@ class Handler(BaseHTTPRequestHandler):
         return data
 
     def _same_origin(self):
-        """本地服务也要挡一下：别的网页不能 POST 进来改你的档案。"""
+        """挡掉别的网页发起的写入；命令行与 MCP 没有 Origin，照常放行。"""
         origin = self.headers.get("Origin")
         if not origin:
             return True  # curl / 命令行
         host = self.headers.get("Host") or ""
-        return origin.rstrip("/").endswith("//" + host)
+        if origin.rstrip("/").endswith("//" + host):
+            return True
+        # 反向代理会把 Host 改成内部地址，允许用显式配置的外部地址兜底
+        allowed = (getattr(self.server, "public_origin", None) or "").rstrip("/")
+        return bool(allowed) and origin.rstrip("/") == allowed
+
+    def _login(self):
+        """口令换会话 Cookie；连续失败按来源地址限流。"""
+        throttle = auth_module.throttle()
+        key = self.client_address[0] if self.client_address else "-"
+        wait = throttle.blocked(key)
+        if wait:
+            return self._json({"error": "too_many_attempts",
+                               "detail": "尝试次数过多，请 %d 秒后再试" % wait}, 429)
+        try:
+            body = self._body()
+        except ValueError as exc:
+            return self._json({"error": "bad_request", "detail": str(exc)}, 400)
+        if not auth_module.enabled():
+            return self._json({"error": "no_password",
+                               "detail": "还没有设置访问口令：在服务器上执行 "
+                                         "python -m app.cli auth password"}, 409)
+        if not self._same_origin():
+            return self._json({"error": "forbidden", "detail": "只接受本站发起的登录"}, 403)
+        if not auth_module.verify_password(body.get("password")):
+            throttle.fail(key)
+            return self._json({"error": "unauthorized", "detail": "口令不正确"}, 401)
+        throttle.reset(key)
+        ttl = auth_module.REMEMBER_TTL if body.get("remember") else auth_module.SESSION_TTL
+        token = auth_module.issue_session(ttl=ttl)
+        secure = self._is_secure() or (getattr(self.server, "behind_proxy", False)
+                                       and (self.headers.get("X-Forwarded-Proto") or "").lower()
+                                       == "https")
+        cookie = "%s=%s; Path=%s; HttpOnly; SameSite=Lax; Max-Age=%d%s" % (
+            auth_module.COOKIE_NAME, token,
+            (getattr(self.server, "base_path", "") or "/"),
+            ttl, "; Secure" if secure else "")
+        return self._json({"ok": True, "expires_in": ttl}, extra={"Set-Cookie": cookie})
+
+    def _logout(self):
+        cookie = "%s=; Path=%s; HttpOnly; SameSite=Lax; Max-Age=0" % (
+            auth_module.COOKIE_NAME, (getattr(self.server, "base_path", "") or "/"))
+        return self._json({"ok": True}, extra={"Set-Cookie": cookie})
+
+    def _is_secure(self):
+        return bool(getattr(self.server, "secure", False))
+
+    def _redirect(self, location):
+        base = getattr(self.server, "base_path", "") or ""
+        if base and location.startswith("/"):
+            location = base + location
+        self.send_response(302)
+        self.send_header("Location", location)
+        self.send_header("Content-Length", "0")
+        self.send_header("Cache-Control", "no-store")
+        self._security_headers()
+        self.end_headers()
+
+    def _login_page(self):
+        """一张不依赖前端构建的登录页：口令错了、锁了、没设口令都能说清楚。"""
+        page = (LOGIN_HTML.replace("{{APP_VERSION}}", APP_VERSION)
+                .replace("{{BASE}}", getattr(self.server, "base_path", "") or ""))
+        self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
 
     def _write(self, handler):
         if not self._same_origin():
@@ -1686,14 +1846,22 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": "analysis_failed", "detail": str(exc)}, 502)
         except ai_insight.InsightError as exc:
             return self._json({"error": "insight_failed", "detail": str(exc)}, 502)
+        except ExtractError as exc:
+            # 提取失败（模型报错、输出不合契约）是上游问题，按 502 回；参数问题在下面
+            return self._json({"error": "extract_failed", "detail": str(exc)}, 502)
         except Exception as exc:  # noqa: BLE001 - 本地单用户，返回可读错误更重要
             return self._json({"error": "internal_error", "detail": str(exc)}, 500)
 
     def do_POST(self):
-        if not self._authorized():
-            return self._deny()
         path = urlparse(self.path).path.rstrip("/") or "/"
         api = self.server.api
+        # 登录接口自己校验口令，不能被 _authorized() 先挡掉
+        if path == "/api/auth/login":
+            return self._login()
+        if path == "/api/auth/logout":
+            return self._logout()
+        if not self._authorized():
+            return self._deny()
         if path == "/api/profile":
             return self._write(lambda: api.save_profile(self._body()))
         if path == "/api/target-roles":
@@ -1735,6 +1903,33 @@ class Handler(BaseHTTPRequestHandler):
             return self._write(lambda: api.propose_items(self._body()))
         if path == "/api/documents/import":
             return self._write(lambda: api.import_document(self._body()))
+        if path.startswith("/api/documents/") and path.endswith("/extract"):
+            document_id = path[len("/api/documents/"):-len("/extract")].strip("/")
+            def run_extract(document_id=document_id):
+                body = self._body()
+                force = bool(body.get("force"))
+                max_fragments = body.get("max_fragments")
+                if max_fragments is not None:
+                    try:
+                        max_fragments = int(max_fragments)
+                    except (TypeError, ValueError):
+                        raise ValueError("max_fragments 需要整数")
+                # 提取只产 pending 建议；确认入库仍在服务器命令行（ai confirm）
+                result = Extraction(api.store).run(
+                    document_id, max_fragments=max_fragments,
+                    trigger_type="agent_api", skip_existing=not force)
+                api.store.commit()
+                if result.get("skipped"):
+                    return {"skipped": True, "document_id": document_id,
+                            "reason": result.get("reason"),
+                            "last_extracted_at": result.get("last_extracted_at"),
+                            "next": "这份资料已经提取过；要重跑加 force=true"}
+                return dict({key: result.get(key) for key in
+                             ("job_id", "batch_id", "proposal_ids", "proposal_count",
+                              "duration_ms", "usage", "model", "coverage", "notes")},
+                            next="建议已落库但未生效：在服务器执行 "
+                                 "python -m app.cli ai confirm <建议ID> 才会写进档案")
+            return self._write(run_extract)
         if path == "/api/role-template/generate":
             return self._write(lambda: api.role_template_generate(self._body()))
         if path == "/api/role-template/check":
@@ -1790,9 +1985,24 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = parsed.path.rstrip("/") or "/"
         params = {key: values[-1] for key, values in parse_qs(parsed.query).items()}
-        # 静态资源（外壳自己加载的页面/JS）不校验令牌；数据接口一律校验
+        # 登录页与静态资源不校验会话；数据接口一律校验
+        if path == "/api/auth/status":
+            session = self._session()
+            return self._json({"enabled": auth_module.enabled(),
+                               "authenticated": self._authorized(),
+                               "expires_in": (session or {}).get("expires_in"),
+                               "token_auth": bool(getattr(self.server, "token", None))})
         if path.startswith("/api/") and not self._authorized():
             return self._deny()
+        if auth_module.enabled() and not self._authorized():
+            # 没登录时只给登录页：其余路径（含 SPA 路由与静态资源）一律跳过去
+            if path == "/login":
+                return self._login_page()
+            return self._redirect("/login")
+        if path == "/login":
+            return self._redirect("/")
+        if path == "/logout":
+            return self._redirect("/login")
         api = self.server.api
         try:
             if path == "/api/health":
@@ -1856,21 +2066,33 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": "internal_error", "detail": str(exc)}, 500)
 
 
-def make_server(db_path, port=8765, host="127.0.0.1", dist=DEFAULT_DIST, token=None):
+def make_server(db_path, port=8765, host="127.0.0.1", dist=DEFAULT_DIST, token=None,
+                public_origin=None, behind_proxy=False, base_path=None):
     """建好但还没启动的服务；给 serve() 与一键启动脚本复用。
 
     port 传 0 时由系统分配空闲端口，真实端口从 ``server.server_address[1]`` 取。
+    ``public_origin`` 是反向代理下的外部地址（如 ``https://growth.example.com``），
+    用来放行同源写入；``behind_proxy`` 打开后信任 ``X-Forwarded-Proto`` 决定 Cookie 是否 Secure。
     """
     server = ThreadingHTTPServer((host, port), Handler)
     server.api = Api(db_path)
     server.dist = os.path.abspath(dist)
     server.token = token or None
+    server.public_origin = (public_origin or os.environ.get("GROWTH_PUBLIC_ORIGIN") or "").strip()
+    server.behind_proxy = bool(behind_proxy
+                               or os.environ.get("GROWTH_BEHIND_PROXY") in ("1", "true", "yes"))
+    # 部署在子路径（如 /growth/）时：nginx 已经剥掉前缀，这里只用于重定向与 Cookie 路径
+    raw_base = (base_path or os.environ.get("GROWTH_BASE_PATH") or "").strip()
+    server.base_path = ("/" + raw_base.strip("/")) if raw_base.strip("/") else ""
     return server
 
 
 def serve(db_path, host="127.0.0.1", port=8765, dist=DEFAULT_DIST,
-          token=None, runtime_path=None):
-    server = make_server(db_path, port, host, dist, token=token)
+          token=None, runtime_path=None, public_origin=None, behind_proxy=False,
+          base_path=None):
+    server = make_server(db_path, port, host, dist, token=token,
+                         public_origin=public_origin, behind_proxy=behind_proxy,
+                         base_path=base_path)
     actual_port = server.server_address[1]
     url = "http://%s:%d/" % (host, actual_port)
     if token:
@@ -1885,6 +2107,9 @@ def serve(db_path, host="127.0.0.1", port=8765, dist=DEFAULT_DIST,
         print("个人成长档案界面：%s（Ctrl+C 停止）" % url, file=sys.stderr)
     else:
         print("个人成长档案界面：%s（Ctrl+C 停止）" % url)
+    if not auth_module.enabled() and host not in ("127.0.0.1", "localhost", "::1"):
+        print("警告：监听在 %s 但还没设访问口令，任何人都能打开。"
+              "先执行 python -m app.cli auth password" % host, file=sys.stderr)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -1898,7 +2123,7 @@ def serve(db_path, host="127.0.0.1", port=8765, dist=DEFAULT_DIST,
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="python -m app.web",
-        description="启动本地界面（127.0.0.1，单用户；读 API + 同源写接口）")
+        description="启动界面（默认 127.0.0.1；放到服务器上用 --host 0.0.0.0 并先设口令）")
     parser.add_argument("--db", default="data/growth.db", help="数据库路径")
     parser.add_argument("--host", default="127.0.0.1", help="监听地址（默认只监听本机）")
     parser.add_argument("--port", type=int, default=8765, help="端口")
@@ -1907,6 +2132,12 @@ def main(argv=None):
                         help="访问令牌；给了就要求请求带 Bearer，留空为本地开发的老行为")
     parser.add_argument("--runtime", default=None,
                         help="runtime.json 路径（默认 %%APPDATA%%/Growth/runtime.json）")
+    parser.add_argument("--public-origin", default=None, dest="public_origin",
+                        help="反向代理下的外部地址，如 https://growth.example.com")
+    parser.add_argument("--behind-proxy", action="store_true", dest="behind_proxy",
+                        help="信任 X-Forwarded-Proto：HTTPS 时给会话 Cookie 加 Secure")
+    parser.add_argument("--base-path", default=None, dest="base_path",
+                        help="部署在子路径时填前缀（如 /growth），用于重定向与 Cookie 路径")
     args = parser.parse_args(argv)
     if not os.path.exists(args.db):
         print("找不到数据库：%s（先执行 python -m app.cli init）" % args.db, file=sys.stderr)
@@ -1915,7 +2146,8 @@ def main(argv=None):
     if token is None and args.port == 0:
         token = runtime.new_token()  # 随机端口通常是壳在拉起，顺手生成令牌
     serve(args.db, args.host, args.port, args.dist, token=token,
-          runtime_path=args.runtime)
+          runtime_path=args.runtime, public_origin=args.public_origin,
+          behind_proxy=args.behind_proxy, base_path=args.base_path)
     return 0
 
 

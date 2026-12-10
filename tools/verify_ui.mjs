@@ -12,15 +12,40 @@ const DEFAULT_PAGES = ["/", "/dashboard", "/archive", "/capabilities", "/market"
 const base = process.argv[2] || "http://127.0.0.1:8765";
 const pages = process.argv.slice(3).length ? process.argv.slice(3) : DEFAULT_PAGES;
 
+// 服务器部署带口令时，先登录一次拿到会话 Cookie，后面每页共用
+const PASSWORD = process.env.GROWTH_PASSWORD || "";
+const PASSWORD_PATH = process.env.GROWTH_LOGIN_PATH || "/login";
+
 const browser = await puppeteer.launch({
   executablePath: EDGE,
   headless: "new",
-  args: ["--no-sandbox", "--lang=zh-CN"],
+  // 用 IP 访问时 Edge 会拦（ERR_BLOCKED_BY_CLIENT）；MAP 一个假域名到同一 IP 即可
+  args: ["--no-sandbox", "--lang=zh-CN", "--host-resolver-rules=MAP growth.local 110.42.250.139"],
 });
 
 let failed = 0;
+let cookieHeader = "";
+if (PASSWORD) {
+  // 用 Node 直接登录拿 Set-Cookie，避免在页面里跑 fetch 触发跳转
+  const loginUrl = base.replace(/\/$/, "") + PASSWORD_PATH.replace(/login$/, "api/auth/login");
+  const origin = new URL(base).origin;
+  // Node 侧不认 Chrome 的 host-resolver-rules：把域名换成真实 IP 再登录
+  const realHost = process.env.GROWTH_REAL_HOST || "110.42.250.139";
+  const nodeLoginUrl = loginUrl.replace(/\/\/[^/:]+/, "//" + realHost);
+  const nodeOrigin = origin.replace(/\/\/[^/:]+/, "//" + realHost);
+  const reply = await fetch(nodeLoginUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: nodeOrigin },
+    body: JSON.stringify({ password: PASSWORD }),
+  });
+  const setCookie = reply.headers.getSetCookie?.() || [];
+  cookieHeader = setCookie.map((one) => one.split(";")[0]).join("; ");
+  console.log(`登录${reply.ok ? "成功" : "失败(" + reply.status + ")"}，Cookie ${cookieHeader ? "已获取" : "缺失"}`);
+}
+
 for (const pagePath of pages) {
   const page = await browser.newPage();
+  if (cookieHeader) await page.setExtraHTTPHeaders({ Cookie: cookieHeader });
   await page.setViewport({ width: 1440, height: 900 });
   const errors = [];
   page.on("console", (m) => m.type() === "error" && errors.push(m.text().slice(0, 120)));

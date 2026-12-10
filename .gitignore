@@ -50,3 +50,6 @@ collector/node_modules/
 data/browser-profile*/
 data/liepin-token.txt
 data/llm.json
+
+# 服务器部署的真实环境变量（含域名与模型密钥），只提交 .env.example
+deploy/.env

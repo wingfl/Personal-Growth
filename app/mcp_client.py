@@ -1,7 +1,10 @@
-"""MCP Server 用的小 HTTP 客户端：读 runtime.json，带令牌访问本地 sidecar。
+"""MCP Server 用的小 HTTP 客户端：读 runtime.json，带令牌访问后端。
 
 只依赖标准库（`urllib`），与 `app/` 的零依赖约定一致。连接信息优先来自运行时文件，
 其次来自显式参数或环境变量——顺序与外壳启动 sidecar 的方式一致。
+
+连服务器上的实例时没有 runtime.json：用 `GROWTH_BASE_URL` + `GROWTH_TOKEN`
+（服务器上用 `python -m app.cli auth token create` 发一个 API 令牌）。
 """
 
 from __future__ import annotations
@@ -39,10 +42,13 @@ class Client:
         info = runtime.read_runtime(self.runtime_path, alive_only=True) or {}
         self.base_url = (base_url or os.environ.get("GROWTH_BASE_URL")
                          or info.get("url") or "").rstrip("/")
-        self.token = token or os.environ.get("GROWTH_TOKEN") or info.get("token")
+        self.token = (token or os.environ.get("GROWTH_TOKEN")
+                      or os.environ.get("GROWTH_API_TOKEN") or info.get("token"))
         if not self.base_url:
-            raise BackendError("E_BACKEND", "找不到运行中的后端：%s 不存在或进程已退出"
-                               % self.runtime_path)
+            raise BackendError(
+                "E_BACKEND",
+                "找不到运行中的后端：%s 不存在或进程已退出；连服务器时请设 "
+                "GROWTH_BASE_URL 与 GROWTH_TOKEN" % self.runtime_path)
 
     # ---- 基础请求 ----------------------------------------------------
     def _request(self, path, params=None, method="GET", body=None, timeout=None):

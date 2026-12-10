@@ -3,10 +3,11 @@
 每个工具都是一层薄封装：调 `app/web.py` 已有的接口，把响应裁成 agent 好读的形状。
 不在这里做业务计算——分析口径留在 `app/analysis_ai.py`，避免出现第二个真相。
 
-工具分两类：
+工具分三类：
 - 读：scenario_get、items_search、item_get、projects_list、capabilities_get、
-      market_position、report_get、role_template_get、diagnose
-- 写提案：items_propose（候选事项 → pending 建议）、document_import（导入原始资料）。
+      market_position、report_get、role_template_get、diagnose、documents_list。
+- 写提案：items_propose（候选事项 → pending 建议）、document_import（导入原始资料）、
+  document_extract（对一份已导入资料跑一次 AI 提取，产出 pending 建议）。
   它们都不改正式档案：建议要用户 `ai confirm` 之后才变成事项。每条候选必须带
   指向真实片段的 quote，`idempotency_key` 相同只建一条建议。
 - 岗位模板：role_template_generate（按标签起草）、template_check（三道体检）。
@@ -273,6 +274,27 @@ def report_get(client, args):
     return client.get("/api/report")
 
 
+def documents_list(client, args):
+    """已导入的资料清单：id、标题、类型、期间、片段数、待审建议数。"""
+    params = {"limit": _int(args, "limit", 50, 1, 200),
+              "offset": _int(args, "offset", 0, 0, 100000)}
+    payload = client.get("/api/documents", params)
+    return {
+        "total": payload.get("total"),
+        "offset": payload.get("offset"),
+        "limit": payload.get("limit"),
+        "items": [
+            {"id": item.get("id"), "title": item.get("title"),
+             "doc_type": item.get("doc_type"),
+             "period_start": item.get("period_start"),
+             "period_end": item.get("period_end"),
+             "fragment_count": item.get("fragment_count"),
+             "proposals": item.get("proposal_counts") or {}}
+            for item in payload.get("items") or []
+        ],
+    }
+
+
 def role_template_get(client, args):
     """模板由 WP4 生成；这里读的是生成结果本身，不做任何起草。"""
     payload = client.get("/api/role-templates")
@@ -404,6 +426,39 @@ def document_import(client, args):
         "version_no": result.get("version_no"),
         "content_hash": result.get("content_hash"),
         "duplicate": result.get("status") == "duplicate",
+        "next": ("资料已在库里；要对它跑提取，把 document_id 传给 document_extract"
+                 if result.get("document_id") else None),
+    }
+
+
+def document_extract(client, args):
+    """对一份已导入资料跑一次 AI 提取，产出 pending 建议（不写正式档案）。"""
+    document_id = _str(args, "document_id", "", 60)
+    if not document_id:
+        raise ToolError("E_VALIDATION", "document_id 不能为空")
+    body = {"force": bool(args.get("force"))}
+    if args.get("max_fragments") is not None:
+        body["max_fragments"] = _int(args, "max_fragments", 0, 1, 2000)
+    result = client.post("/api/documents/%s/extract" % quote(document_id, safe=""),
+                         body, timeout=600)
+    if result.get("skipped"):
+        return {"skipped": True, "document_id": document_id,
+                "reason": result.get("reason"),
+                "last_extracted_at": result.get("last_extracted_at"),
+                "next": "这份资料已经提取过；要重跑加 force=true"}
+    return {
+        "document_id": document_id,
+        "job_id": result.get("job_id"),
+        "batch_id": result.get("batch_id"),
+        "proposal_count": result.get("proposal_count"),
+        "proposal_ids": result.get("proposal_ids"),
+        "model": result.get("model"),
+        "duration_ms": result.get("duration_ms"),
+        "usage": result.get("usage"),
+        "coverage": result.get("coverage"),
+        "notes": result.get("notes"),
+        "next": "建议已落库但未生效；用户在服务器上执行 "
+                "python -m app.cli ai confirm <建议ID> 确认后才会写进档案",
     }
 
 
@@ -659,6 +714,38 @@ TOOLS = [
             "additionalProperties": False,
         },
         "handler": template_check,
+    },
+    {
+        "name": "documents_list",
+        "description": "已导入的原始资料清单：id、标题、类型、期间、片段数、待审建议数。"
+                       "把周报投稿进来后先用它拿 document_id。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "limit": {"type": "integer", "minimum": 1, "maximum": 200},
+                "offset": {"type": "integer", "minimum": 0},
+            },
+            "additionalProperties": False,
+        },
+        "handler": documents_list,
+    },
+    {
+        "name": "document_extract",
+        "description": "对一份已导入的资料跑 AI 提取，产出待确认建议（pending），"
+                       "不直接写档案。同一条资料默认不重复提取，要重跑加 force=true。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "document_id": {"type": "string", "description": "documents_list 返回的 id"},
+                "force": {"type": "boolean",
+                          "description": "已提取过也重跑（会再次调用模型）"},
+                "max_fragments": {"type": "integer", "minimum": 1, "maximum": 2000,
+                                  "description": "只送前 N 个片段，控制成本"},
+            },
+            "required": ["document_id"],
+            "additionalProperties": False,
+        },
+        "handler": document_extract,
     },
     {
         "name": "diagnose",
