@@ -254,6 +254,18 @@ function AgentCard() {
   const [notice, setNotice] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
   const [open, setOpen] = useState<string | null>(null);
 
+  async function copySnippet(item: AgentLinkAgent, text: string) {
+    setNotice(null);
+    try {
+      await navigator.clipboard.writeText(text);
+      setNotice({ tone: "ok", text: `${item.label} 片段已复制` });
+    } catch {
+      // 浏览器不给剪贴板权限时退化成「展开让人自己选」：内容已经显示在下面
+      setOpen(item.id);
+      setNotice({ tone: "err", text: "浏览器拒绝了剪贴板，片段已展开，请手动复制" });
+    }
+  }
+
   async function install(item: AgentLinkAgent) {
     setBusy(item.id);
     setNotice(null);
@@ -293,33 +305,53 @@ function AgentCard() {
               <Badge variant={data.running ? "success" : "muted"}>
                 后端{data.running ? "运行中" : "未启动"}
               </Badge>
-              <Badge variant={data.linked.length ? "success" : "muted"}>
-                {data.linked.length ? `${data.linked.length} 个已连接` : "还没有 agent 连上"}
-              </Badge>
+              {data.mode === "remote" ? (
+                <Badge variant="outline">服务器模式</Badge>
+              ) : (
+                <Badge variant={data.linked.length ? "success" : "muted"}>
+                  {data.linked.length ? `${data.linked.length} 个已连接` : "还没有 agent 连上"}
+                </Badge>
+              )}
             </div>
+
+            {data.mode === "remote" ? (
+              <p className="text-sm text-muted-foreground">
+                agent 跑在你自己的电脑上，配置也在那台机器。挑一个 agent 复制片段，
+                把 <code className="rounded bg-muted px-1 py-0.5">GROWTH_TOKEN</code> 换成服务器上的 API 令牌。
+                {data.backend ? `后端 ${data.backend}。` : ""}
+                {(data.token_count ?? 0) === 0
+                  ? " 服务器上还没有令牌：先跑一次 auth token create。" : ""}
+              </p>
+            ) : null}
 
             <div className="divide-y divide-border">
               {data.agents.map((item) => (
                 <div key={item.id} className="flex items-center gap-2 py-2 first:pt-0 last:pb-0">
                   <span className="w-36 shrink-0 text-sm">{item.label}</span>
-                  <Badge variant={item.linked ? "success" : item.exists ? "outline" : "muted"}>
-                    {item.linked ? "已连接" : item.exists ? "已安装" : "未检测到"}
-                  </Badge>
+                  {data.mode === "remote" ? null : (
+                    <Badge variant={item.linked ? "success" : item.exists ? "outline" : "muted"}>
+                      {item.linked ? "已连接" : item.exists ? "已安装" : "未检测到"}
+                    </Badge>
+                  )}
                   <span className="flex-1" />
                   <Button
                     size="sm"
-                    variant="ghost"
-                    onClick={() => setOpen(open === item.id ? null : item.id)}
+                    variant={data.mode === "remote" ? "default" : "ghost"}
+                    onClick={() => (data.mode === "remote"
+                      ? copySnippet(item, data.snippets[item.id] ?? "")
+                      : setOpen(open === item.id ? null : item.id))}
                   >
-                    片段
+                    {data.mode === "remote" ? "复制片段" : "片段"}
                   </Button>
-                  <Button
-                    size="sm"
-                    onClick={() => install(item)}
-                    disabled={!item.writable || busy !== null}
-                  >
-                    {busy === item.id ? "写入中…" : item.linked ? "重写" : "连接"}
-                  </Button>
+                  {data.mode === "remote" ? null : (
+                    <Button
+                      size="sm"
+                      onClick={() => install(item)}
+                      disabled={!item.writable || busy !== null}
+                    >
+                      {busy === item.id ? "写入中…" : item.linked ? "重写" : "连接"}
+                    </Button>
+                  )}
                 </div>
               ))}
             </div>

@@ -2,7 +2,6 @@
   "name": "能力证据标注（事项 → 能力）",
   "job_type": "capability_evidence",
   "version": 1,
-  "provider": "neorigin",
   "is_active": true,
   "system_prompt": "你是资深产品经理的能力评估助手。你只依据给出的事项原文标注能力证据，不臆测、不补全、不评价。证据不足就跳过，宁缺毋滥。所有输出必须是严格 JSON，不要解说文字。",
   "user_prompt_template": "能力词典（code | 名称 | 定义 | 典型行为）：\n{capabilities}\n\n待标注事项（每行一条：id | 日期 | 类型 | 项目 | 标题 | 正文）：\n{items}\n\n标注规则：\n1. 每条事项最多标注 1 条能力证据；没有明确证据就跳过，不要为了凑数硬标。\n2. quote 必须逐字摘自该事项的标题或正文，不得改写、概括或拼接。\n3. strength 取 1–5：1=参与，2=独立完成常规事项，3=独立负责复杂事项，4=制定标准或带人，5=定义方向并被外部验证。证据不足时取低值。\n4. evidence_type 只能是 responsibility（职责常态）、performance（结果突出）、complexity（难度高）、contribution（对结果有关键贡献）。\n5. statement 是不超过 60 字的事实句，写“做了什么、产生了什么结果”，不写“能力强/优秀”这类评价。\n6. 只输出下面结构的 JSON，不要代码块以外的任何文字。\n\n输出结构：\n{\"evidence\": [{\"item_id\": \"事项 id\", \"capability\": \"能力 code\", \"evidence_type\": \"responsibility\", \"strength\": 3, \"statement\": \"事实句\", \"quote\": \"原文逐字摘录\"}]}",

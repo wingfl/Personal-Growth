@@ -2,7 +2,6 @@
   "name": "岗位模板生成（岗位标签 → 五段模板）",
   "job_type": "role_template",
   "version": 1,
-  "provider": "neorigin",
   "is_active": true,
   "system_prompt": "你是岗位能力模型设计者。你的输出会直接当作提示词参数使用，所以必须严格符合给定结构，不写解说、不写 Markdown、不输出多余字段。只依据给出的能力 code、JD 语料与岗位常识起草；语料里没有的东西不要编造成事实，可以留空或写「待校准」。",
   "output_schema": {

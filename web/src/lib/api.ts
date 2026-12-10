@@ -419,6 +419,8 @@ export type AgentLinkAgent = {
 export type AgentLinkStatus = {
   ok: boolean;
   error?: string;
+  mode: "local" | "remote";
+  remote?: boolean;
   agents: AgentLinkAgent[];
   installed: string[];
   linked: string[];
@@ -429,6 +431,8 @@ export type AgentLinkStatus = {
   primary: string;
   snippet: string;
   snippets: Record<string, string>;
+  token_count?: number;
+  note?: string;
 };
 
 export type AgentLinkResult = {

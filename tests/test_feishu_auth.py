@@ -27,7 +27,7 @@ records:
   - kind: client-connection
     id: abc
 refs:
-  NEORIGIN_API_KEY: sk-existing-key
+  GROWTH_LLM_API_KEY: sk-existing-key
 """
 
 

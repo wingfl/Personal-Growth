@@ -301,8 +301,8 @@ class LLMClient:
         cfg = self.config
         if not cfg.api_key:
             raise LLMError(
-                "没有可用的模型凭据。请设置环境变量 GROWTH_LLM_API_KEY（或 NEORIGIN_API_KEY），"
-                "或在本机 DSH 配置好 provider 后重试", code="invalid_input")
+                "没有可用的模型凭据。请在界面「设置 → 模型服务」填一个密钥，"
+                "或设置环境变量 GROWTH_LLM_API_KEY 后重试", code="invalid_input")
         payload = {
             "model": cfg.model,
             "messages": messages,

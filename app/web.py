@@ -1391,8 +1391,6 @@ PRESETS = [
     {"id": "siliconflow", "label": "硅基流动", "base_url": "https://api.siliconflow.cn/v1",
      "models": ["deepseek-ai/DeepSeek-V4.1-Flash", "deepseek-ai/DeepSeek-V3.2",
                 "deepseek-ai/DeepSeek-R1", "Qwen/Qwen3.8-27B"]},
-    {"id": "neorigin", "label": "Neorigin（内置）", "base_url": "https://ai-gateway.neorigin.com.cn/v1",
-     "models": ["deepseek-v4-1-flash"]},
     {"id": "custom", "label": "自定义（OpenAI 兼容）", "base_url": "", "models": []},
 ]
 
@@ -1572,22 +1570,58 @@ def test_llm():
             "reply": (reply.text or "").strip()[:80]}
 
 
-def agent_link_status(params=None):
+def _public_base(server=None, handler=None):
+    """这个实例对外的地址；空串表示「就是本机」。
+
+    只有两种情况算「部署在服务器上」：
+    1. 显式配了 ``GROWTH_PUBLIC_ORIGIN``；
+    2. 开了 ``behind_proxy``（部署模板里固定设 ``GROWTH_BEHIND_PROXY=1``）。
+
+    不看 Host 头：本机访问时 Host 是 ``127.0.0.1:8765``，按它判断会把本机也当成远程。
+    服务器模式下再按请求补全协议与主机，片段里的地址才是用户真正能连的那个。
+    """
+    origin = (getattr(server, "public_origin", "") or "").strip().rstrip("/")
+    if origin:
+        return origin
+    if not getattr(server, "behind_proxy", False):
+        return ""
+    if handler is None:
+        return ""
+    host = (handler.headers.get("Host") or "").strip()
+    if not host:
+        return ""
+    proto = (handler.headers.get("X-Forwarded-Proto") or "").split(",")[0].strip()
+    if not proto:
+        proto = "https"
+    return "%s://%s" % (proto, host)
+
+
+def agent_link_status(params=None, server=None, handler=None):
     """连接 agent：本机装了哪些、连没连、片段长什么样。
 
     `?agent=cursor` 时只回那一段片段（界面上「查看别的 agent 怎么写」用）。
+    部署在服务器上时不给「写入」按钮——agent 在用户电脑上，只能复制片段。
     """
     params = params or {}
     agent = (params.get("agent") or "").strip()
+    base = _public_base(server, handler)
     if agent:
-        return {"agent": agent, "snippet": agent_link_module.snippet(agent)}
-    return agent_link_module.status()
+        conn = agent_link_module.remote_connection(base) if base else None
+        return {"agent": agent, "snippet": agent_link_module.snippet(agent, conn=conn)}
+    token_count = auth_module.describe().get("token_count") or 0
+    return agent_link_module.status(base_url=base or None, token_count=token_count)
 
 
-def agent_link_install(payload):
-    """把 growth 写进某个 agent 的配置：先备份，再写，再回读状态。"""
+def agent_link_install(payload, server=None, handler=None):
+    """把 growth 写进某个 agent 的配置：先备份，再写，再回读状态。
+
+    服务器模式下拒绝写入：那段配置属于用户本机，写在这里没有任何作用。
+    """
     if not isinstance(payload, dict):
         raise ValueError("连接 agent 的请求必须是 JSON 对象")
+    if _public_base(server, handler):
+        raise ValueError("这个实例跑在服务器上，agent 装在你自己的电脑里："
+                         "请复制片段贴到本机 agent 配置，不在这里写入")
     agent = _require_text(payload, "agent", "agent")
     dry_run = payload.get("dry_run", False)
     if not isinstance(dry_run, bool):
@@ -1965,7 +1999,7 @@ class Handler(BaseHTTPRequestHandler):
 
             return self._write(run_insight)
         if path == "/api/agent-link":
-            return self._write(lambda: agent_link_install(self._body()))
+            return self._write(lambda: agent_link_install(self._body(), server=self.server, handler=self))
         return self._json({"error": "not found", "path": path}, 404)
 
     def do_DELETE(self):
@@ -2010,7 +2044,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/diagnose":
                 return self._json(diagnose(api.db_path))
             if path == "/api/agent-link":
-                return self._json(agent_link_status(params))
+                return self._json(agent_link_status(params, server=self.server, handler=self))
             if path == "/api/summary":
                 return self._json(api.summary())
             if path == "/api/items":

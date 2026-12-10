@@ -317,7 +317,7 @@ python -m app.cli feishu logout        # 清除本机保存的用户令牌
 
 - **模型来源**：默认读本机 DSH 配置（`~/.dsh/profiles/<profile>/cordis.patch.yml` 的 `baseURL`
   与 `apiKeyEnv`，再回落到 `~/.dsh/.credentials.yaml` 的 `refs` 段），顺序是
-  显式参数 → `GROWTH_LLM_API_KEY/BASE_URL/MODEL/PROVIDER` → `NEORIGIN_API_KEY` →
+  显式参数 → `GROWTH_LLM_API_KEY/BASE_URL/MODEL/PROVIDER` → DSH profile 的 `apiKeyEnv` →
   profile 的 apiKeyEnv → 凭据文件。`ai check` 会打印实际用的是哪一个。
 - **token 额度**：默认 `max_tokens = 32768`。这些模型是推理型的，额度太小会把预算花在思考上、
   返回被截断的 JSON；遇到 `finish_reason=length` 造成的 `parse_failed`，引擎会自动翻倍预算重试一次

@@ -22,9 +22,10 @@ from . import runtime, secrets
 
 # ---- 默认值 ------------------------------------------------------------
 # OpenAI 兼容的网关：换模型只改这里的 base_url / model，业务代码不动。
-DEFAULT_BASE_URL = "https://ai-gateway.neorigin.com.cn/v1"
-DEFAULT_MODEL = "deepseek-v4-1-flash"
-DEFAULT_PROVIDER = "neorigin"
+# 默认指向公开服务商（硅基流动）；不写任何公司内网网关，避免把雇主信息带进仓库与界面。
+DEFAULT_BASE_URL = "https://api.siliconflow.cn/v1"
+DEFAULT_MODEL = "deepseek-ai/DeepSeek-V4.1-Flash"
+DEFAULT_PROVIDER = "siliconflow"
 DEFAULT_TIMEOUT = 180
 DEFAULT_MAX_TOKENS = 32768
 
@@ -224,7 +225,9 @@ def effective(model: str | None = None, base_url: str | None = None,
     key, source = None, None
     legacy = _read_legacy()
     profile_config = _dsh_profile(profile)
-    key_env = profile_config.get("api_key_env") or "NEORIGIN_API_KEY"
+    # 凭据变量名由 DSH profile 自己声明（apiKeyEnv）；没声明就用应用自己的变量名。
+    # 这里不写死任何公司/内网网关的变量名，否则仓库与界面会泄露雇主信息。
+    key_env = profile_config.get("api_key_env") or "GROWTH_LLM_API_KEY"
     candidates = [
         ("参数 --api-key", api_key),
         # 应用专用 key：agent 会话共用同一个网关配额时，用它给本应用单独配额，
@@ -232,7 +235,10 @@ def effective(model: str | None = None, base_url: str | None = None,
         ("环境变量 GROWTH_LLM_CLIENT_API_KEY", _env("GROWTH_LLM_CLIENT_API_KEY")),
         ("本机钥匙串", stored_key),
         ("环境变量 GROWTH_LLM_API_KEY", _env("GROWTH_LLM_API_KEY")),
-        ("环境变量 %s" % key_env, _env(key_env)),
+    ]
+    if key_env != "GROWTH_LLM_API_KEY":
+        candidates.append(("环境变量 %s" % key_env, _env(key_env)))
+    candidates += [
         ("旧版 %s" % legacy_path(), legacy.get("api_key")),
         ("%s/.credentials.yaml" % _dsh_home(), _dsh_credentials().get(key_env)),
     ]

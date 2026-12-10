@@ -38,7 +38,7 @@ GENERATED = (
     "docs/个人成长档案系统-数据模型字段清单 V1.0.xlsx",
 )
 
-# 密钥形态：赋值给敏感名字的长字符串（排除形如 NEORIGIN_API_KEY 的“名字引用”）。
+# 密钥形态：赋值给敏感名字的长字符串（排除形如 GROWTH_LLM_API_KEY 的“名字引用”）。
 # 不匹配 app_id（cli_xxx 是公开标识，会出现在授权链接里），只关心真正的密钥。
 SECRET_PATTERNS = (
     re.compile(r"(?i)\b(api[_-]?key|app[_-]?secret|access[_-]?token|refresh[_-]?token|client[_-]?secret)\b"

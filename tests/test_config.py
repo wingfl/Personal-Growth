@@ -27,7 +27,7 @@ class ConfigCase(unittest.TestCase):
         os.makedirs(self.home, exist_ok=True)
         # 开发机上的 GROWTH_* 会干扰断言：先清掉，再指向临时目录
         cleaned = {key: value for key, value in os.environ.items()
-                   if not key.startswith("GROWTH_") and key != "NEORIGIN_API_KEY"
+                   if not key.startswith("GROWTH_") and key != "GROWTH_LLM_API_KEY"
                    and key != "DSH_HOME"}
         cleaned.update({
             config.CONFIG_ENV: self.path,

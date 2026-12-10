@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import threading
 import unittest
 import urllib.error
 import urllib.request
@@ -151,6 +152,50 @@ class InstallJsonTest(unittest.TestCase):
         result = agent_link.install("cursor", self.box.home, dry_run=True)
         self.assertEqual(result["state"], "dry_run")
         self.assertFalse(os.path.exists(self.box.path(".cursor/mcp.json")))
+
+
+class RemoteSnippetTest(unittest.TestCase):
+    """服务器模式：agent 在用户电脑上，只给可复制的片段，不写入、不探测本机。"""
+
+    def setUp(self):
+        self.box = Home()
+        self.addCleanup(self.box.cleanup)
+
+    def test_remote_connection_points_at_server(self):
+        conn = agent_link.remote_connection("http://110.42.250.139/")
+        self.assertEqual(conn["env"]["GROWTH_BASE_URL"], "http://110.42.250.139")
+        self.assertIn("GROWTH_TOKEN", conn["env"])
+        self.assertEqual(conn["args"], ["-m", "app.mcp"])
+
+    def test_remote_snippet_has_no_runtime(self):
+        conn = agent_link.remote_connection("https://growth.example.com")
+        text = agent_link.snippet("dsh", self.box.home, conn=conn)
+        self.assertIn("GROWTH_BASE_URL: 'https://growth.example.com'", text)
+        self.assertNotIn("GROWTH_RUNTIME", text)
+
+    def test_remote_snippet_json_shape(self):
+        conn = agent_link.remote_connection("http://1.2.3.4")
+        body = json.loads(agent_link.snippet("cursor", self.box.home, conn=conn))
+        entry = body["mcpServers"]["growth"]
+        self.assertEqual(entry["env"]["GROWTH_BASE_URL"], "http://1.2.3.4")
+
+    def test_status_in_remote_mode_skips_local_probe(self):
+        status = agent_link.status(base_url="http://1.2.3.4", token_count=2)
+        self.assertEqual(status["mode"], "remote")
+        self.assertTrue(status["remote"])
+        self.assertEqual(status["backend"], "http://1.2.3.4")
+        self.assertEqual(status["token_count"], 2)
+        self.assertFalse(any(agent["writable"] for agent in status["agents"]))
+        self.assertEqual(set(status["snippets"]), {"claude", "codex", "cursor", "dsh"})
+
+    def test_remote_connection_requires_url(self):
+        with self.assertRaises(agent_link.AgentLinkError):
+            agent_link.remote_connection("")
+
+    def test_local_status_still_probes(self):
+        status = agent_link.status(home=self.box.home)
+        self.assertEqual(status["mode"], "local")
+        self.assertEqual(len(status["agents"]), 4)
 
 
 class InstallTomlTest(unittest.TestCase):
@@ -319,6 +364,48 @@ class RouteTest(unittest.TestCase):
         status, payload = self._post("/api/agent-link", {})
         self.assertEqual(status, 400)
         self.assertIn("agent", payload["detail"])
+
+    def test_server_mode_returns_remote_snippets(self):
+        """behind_proxy 时按「服务器模式」处理：给片段，不写本机配置。"""
+        from app import web
+
+        dist = self.server.dist
+        proxied = web.make_server(self.db, 0, "127.0.0.1", dist, token=None,
+                                  behind_proxy=True)
+        thread = threading.Thread(target=proxied.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(proxied.server_close)
+        self.addCleanup(proxied.shutdown)
+        base = "http://127.0.0.1:%d" % proxied.server_address[1]
+        with urllib.request.urlopen(base + "/api/agent-link", timeout=5) as reply:
+            payload = json.loads(reply.read().decode("utf-8"))
+        self.assertEqual(payload["mode"], "remote")
+        self.assertIn("GROWTH_BASE_URL", payload["snippets"]["dsh"])
+        self.assertNotIn("GROWTH_RUNTIME", payload["snippets"]["dsh"])
+
+    def test_server_mode_rejects_install(self):
+        from app import web
+
+        proxied = web.make_server(self.db, 0, "127.0.0.1", self.server.dist,
+                                  token=None, behind_proxy=True)
+        thread = threading.Thread(target=proxied.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(proxied.server_close)
+        self.addCleanup(proxied.shutdown)
+        base = "http://127.0.0.1:%d" % proxied.server_address[1]
+        request = urllib.request.Request(
+            base + "/api/agent-link",
+            data=json.dumps({"agent": "cursor"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            urllib.request.urlopen(request, timeout=5)
+        except urllib.error.HTTPError as exc:
+            payload = self._body(exc)
+            self.assertEqual(exc.code, 400)
+            self.assertIn("服务器", payload["detail"])
+        else:
+            self.fail("服务器模式下不应该允许写入 agent 配置")
+        self.assertFalse(os.path.exists(self.box.path(".cursor/mcp.json")))
 
     def test_diagnose_includes_agents(self):
         payload = self._get("/api/diagnose")

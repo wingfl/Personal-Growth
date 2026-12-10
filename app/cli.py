@@ -1973,7 +1973,7 @@ def build_parser():
     c = cq.add_parser("path", help="打印配置文件路径")
     c.set_defaults(func=_config)
     c = cq.add_parser("set", help="保存配置（密钥写进系统钥匙串）")
-    c.add_argument("--provider", help="服务商标识（如 siliconflow / neorigin / custom）")
+    c.add_argument("--provider", help="服务商标识（如 siliconflow / custom）")
     c.add_argument("--base-url", dest="base_url", help="网关地址（OpenAI 兼容）")
     c.add_argument("--model", help="模型名")
     c.add_argument("--api-key", dest="api_key", help="密钥（只写进钥匙串，不写配置文件）")
