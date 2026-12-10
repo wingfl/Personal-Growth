@@ -19,6 +19,12 @@ services:
       GROWTH_LLM_API_KEY: ${GROWTH_LLM_API_KEY:-}
     volumes:
       - growth-data:/data
+      # 知识库只读挂进来：AnythingLLM 的文档卷，页面里填 /kb 就能扫到。
+      # 用 :ro 保证应用只能读、不能改知识库原文。
+      - anythingllm_storage:/kb:ro
 
 volumes:
   growth-data:
+  # 外部已有卷（AnythingLLM 建的），这里只声明引用，不负责创建
+  anythingllm_storage:
+    external: true

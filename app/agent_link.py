@@ -151,32 +151,11 @@ def connection(home=None) -> dict:
     return {"command": command, "args": list(args), "env": env}
 
 
-def remote_connection(base_url: str) -> dict:
-    """服务器模式下的连接信息：MCP Server 仍跑在本机，只是后端换成远端地址。
-
-    agent 的配置写在本机（用户自己的电脑），所以这里给的是本机可执行 + 两个环境变量：
-    ``GROWTH_BASE_URL`` 指向服务器，``GROWTH_TOKEN`` 是服务器发的 API 令牌。
-    令牌明文只在创建时显示一次，这里只留占位符，由用户自己粘贴。
-    """
-    url = (base_url or "").strip().rstrip("/")
-    if not url:
-        raise AgentLinkError("不知道服务器地址，无法生成远程连接片段")
-    return {
-        "command": "python",
-        "args": ["-m", "app.mcp"],
-        "env": {"GROWTH_BASE_URL": url, "GROWTH_TOKEN": "<粘贴服务器上的 API 令牌>"},
-    }
-
-
 # ---- 片段 ------------------------------------------------------------
-def snippet(agent_id, home=None, conn=None) -> str:
-    """给人看、也给人复制的配置片段。
-
-    ``conn`` 不传时用本机模式（拉起本机 `app.mcp`、读本机 runtime.json）；
-    服务器模式下由调用方传 :func:`remote_connection` 的结果。
-    """
+def snippet(agent_id, home=None) -> str:
+    """给人看、也给人复制的配置片段。"""
     spec = _spec(agent_id, home)
-    conn = conn or connection(home)
+    conn = connection(home)
     if spec["kind"] == "json":
         body = {"mcpServers": {SERVER_NAME: {
             "command": conn["command"],
@@ -352,59 +331,8 @@ def install(agent_id, home=None, dry_run=False) -> dict:
 
 
 # ---- 状态汇总 --------------------------------------------------------
-def remote_status(base_url, token_count=0) -> dict:
-    """服务器模式：不探测容器里的 agent（那里没有），直接给可复制的远程片段。
-
-    agent 跑在用户自己的电脑上，配置也得写在那台机器；服务器只提供接口和令牌。
-    所以这里把「连接」降级成「复制片段」：给出四种 agent 的片段，用户自己贴到本机配置里。
-    """
-    try:
-        conn = remote_connection(base_url)
-    except AgentLinkError as exc:
-        return {"ok": False, "error": str(exc), "mode": "remote", "agents": [],
-                "installed": [], "linked": [], "runtime": "", "running": True,
-                "backend": base_url, "command": "python", "primary": "dsh",
-                "snippet": "", "snippets": {}, "remote": True, "token_count": token_count}
-    found = []
-    for spec in agents():
-        found.append({
-            "id": spec["id"],
-            "label": spec["label"],
-            "kind": spec["kind"],
-            "path": "",
-            "exists": False,
-            "writable": False,
-            "linked": False,
-        })
-    snippets = {spec["id"]: snippet(spec["id"], conn=conn) for spec in found}
-    return {
-        "ok": True,
-        "mode": "remote",
-        "remote": True,
-        "agents": found,
-        "installed": [],
-        "linked": [],
-        "runtime": "",
-        "running": True,
-        "backend": base_url,
-        "command": conn["command"],
-        "primary": "dsh",
-        "snippet": snippets["dsh"],
-        "snippets": snippets,
-        "token_count": token_count,
-        "note": "agent 跑在你自己的电脑上：把片段贴到本机 agent 配置里，"
-                "GROWTH_TOKEN 换成服务器上发的 API 令牌。",
-    }
-
-
-def status(home=None, base_url=None, token_count=0) -> dict:
-    """给界面用：装了哪些 agent、连没连、片段长什么样。
-
-    ``base_url`` 有值表示服务部署在远端（Docker/服务器）：本机探测没有意义，
-    直接走 :func:`remote_status`，只给可复制的片段。
-    """
-    if base_url:
-        return remote_status(base_url, token_count=token_count)
+def status(home=None) -> dict:
+    """给界面用：装了哪些 agent、连没连、片段长什么样。只反映本机情况。"""
     found = detect(home)
     try:
         conn = connection(home)
@@ -416,7 +344,6 @@ def status(home=None, base_url=None, token_count=0) -> dict:
     primary = "dsh" if any(a["id"] == "dsh" and a["exists"] for a in found) else "claude"
     return {
         "ok": True,
-        "mode": "local",
         "agents": found,
         "installed": [a["id"] for a in found if a["exists"]],
         "linked": [a["id"] for a in found if a["linked"]],

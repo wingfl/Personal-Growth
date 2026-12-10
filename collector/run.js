@@ -4,11 +4,29 @@
 //   node run.js --dry-run            # 只跑 1 页验证链路
 const fs = require("fs");
 const path = require("path");
-const { launch } = require("./lib/browser");
-const job51 = require("./adapters/51job");
-const boss = require("./adapters/boss");
-const liepin = require("./adapters/liepin");
-const zhaopin = require("./adapters/zhaopin");
+
+// 适配器按需加载：服务器镜像里只有智联（纯 HTTP，不需要浏览器），
+// 51job / BOSS / 猎聘 依赖 puppeteer-core 或浏览器，只有本机装得上。
+const ADAPTERS = {
+  zhaopin: () => require("./adapters/zhaopin"),
+  "51job": () => require("./adapters/51job"),
+  boss: () => require("./adapters/boss"),
+  liepin: () => require("./adapters/liepin"),
+};
+
+function loadAdapter(platform) {
+  const factory = ADAPTERS[platform];
+  if (!factory) throw new Error(`不认识的平台：${platform}（可选：${Object.keys(ADAPTERS).join(" / ")}）`);
+  try {
+    return factory();
+  } catch (err) {
+    if (String(err).includes("Cannot find module")) {
+      throw new Error(
+        `平台 ${platform} 需要浏览器依赖，这个环境里没有装（服务器上只能用 zhaopin）`);
+    }
+    throw err;
+  }
+}
 
 function parseArgs(argv) {
   const out = {};
@@ -48,7 +66,7 @@ async function main() {
   const sinceDays = Number(args["since-days"] || 0);
   const platform = String(args.platform || "51job");
   const profile = args.profile ? path.resolve(process.cwd(), args.profile) : path.join(__dirname, "..", "data", "browser-profile");
-  const adapter = { boss, liepin, zhaopin, "51job": job51 }[platform] || job51;
+  const adapter = loadAdapter(platform);
   const headless = !args.show;
   const outDir = path.resolve(__dirname, "..", "data", "market", "raw", weekTag());
   fs.mkdirSync(outDir, { recursive: true });
@@ -57,6 +75,7 @@ async function main() {
   log(`采集开始：${roles.join(" / ")} @ ${city}（${cityCode}），每方向 ${dryRun ? 1 : pages} 页`);
 
   const plainHttp = platform === "liepin" || platform === "zhaopin";
+  const { launch } = plainHttp ? { launch: null } : require("./lib/browser");
   const browser = plainHttp ? null : await launch({ headless, profile: platform === "boss" ? profile : "" });
   const byId = new Map();
   const meta = { week: weekTag(), city, city_code: cityCode, platform, roles, pages: dryRun ? 1 : pages, started_at: new Date().toISOString(), sources: {} };

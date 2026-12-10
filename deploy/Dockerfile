@@ -14,11 +14,18 @@ RUN npm run build
 
 FROM python:3.12-slim AS app
 
+# 采集器要 node。只用 apt 的 nodejs（Debian 自带版本够用），不装浏览器：
+# 服务器上只跑智联（纯 HTTP），51job / BOSS / 猎聘 需要真实浏览器，留给本机。
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends nodejs \
+    && rm -rf /var/lib/apt/lists/*
+
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONIOENCODING=utf-8 \
     GROWTH_HOME=/data/home \
-    GROWTH_DB=/data/home/data/growth.db
+    GROWTH_DB=/data/home/data/growth.db \
+    GROWTH_COLLECTOR_DIR=/app/collector
 
 WORKDIR /app
 COPY app/ ./app/
@@ -26,6 +33,9 @@ COPY schema/ ./schema/
 COPY prompts/ ./prompts/
 COPY roles/ ./roles/
 COPY tools/ ./tools/
+COPY collector/run.js ./collector/run.js
+COPY collector/lib/ ./collector/lib/
+COPY collector/adapters/ ./collector/adapters/
 COPY --from=web /src/dist ./web/dist
 COPY deploy/entrypoint.sh /usr/local/bin/entrypoint.sh
 

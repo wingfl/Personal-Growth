@@ -33,11 +33,24 @@ class KbSourceError(ValueError):
 
 
 def default_docs_dir() -> str:
-    """AnythingLLM 文档目录的默认位置；可用 GROWTH_KB_DIR 覆盖。"""
+    """知识库文档目录：界面配置 > 环境变量 > 容器约定路径。
+
+    顺序是刻意的：页面上配的值最贴近用户当下的意图，
+    环境变量留给部署脚本，最后才回落到容器内约定位置。
+    """
+    from . import config as config_module
+
+    configured = ((config_module.load().get("knowledge") or {}).get("docs_dir") or "").strip()
+    if configured:
+        return os.path.abspath(configured)
     override = os.environ.get("GROWTH_KB_DIR")
     if override:
         return os.path.abspath(override)
-    # 容器内约定：把 AnythingLLM 的 documents 卷只读挂到 /kb
+    # 容器内约定：AnythingLLM 的存储卷只读挂到 /kb，
+    # 文档正文在它的 documents/custom-documents 子目录里。
+    candidate = "/kb/documents/custom-documents"
+    if os.path.isdir(candidate):
+        return candidate
     return "/kb"
 
 
@@ -91,6 +104,36 @@ def classify(title: str) -> str | None:
     if MONTHLY_PATTERN.search(title):
         return "monthly_report"
     return None
+
+
+def probe(docs_dir=None) -> dict:
+    """看一眼这个目录能不能用：存在吗、有几份、什么类型。不写库、不抛异常。
+
+    界面「测试连接」用：路径填错时给出人能看懂的原因，而不是 500。
+    """
+    root = os.path.abspath(docs_dir or default_docs_dir())
+    out = {"path": root, "exists": os.path.isdir(root), "readable": False,
+           "total": 0, "reports": 0, "others": 0, "error": ""}
+    if not out["exists"]:
+        out["error"] = "目录不存在"
+        return out
+    try:
+        os.listdir(root)
+        out["readable"] = True
+    except OSError as exc:
+        out["error"] = "目录不可读：%s" % exc
+        return out
+    try:
+        items = scan(root)
+    except KbSourceError as exc:
+        out["error"] = str(exc)
+        return out
+    out["total"] = len(items)
+    out["reports"] = len([item for item in items if item["doc_type"]])
+    out["others"] = out["total"] - out["reports"]
+    out["sample"] = [{"title": item["title"], "doc_type": item["doc_type"],
+                      "chars": len(item["text"])} for item in items[:8]]
+    return out
 
 
 def scan(docs_dir=None, only_reports=False) -> list:

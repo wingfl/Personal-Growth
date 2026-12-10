@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Briefcase, Cpu, Plug, ShieldCheck, Terminal, Target, UserRound } from "lucide-react";
+import { Briefcase, Cpu, Plug, ShieldCheck, Target, UserRound } from "lucide-react";
 import {
   api,
   useApi,
@@ -23,6 +23,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input, Select } from "@/components/ui/input";
 import { ErrorState, PageSkeleton } from "@/components/ui/states";
+import { CollectorCard, KnowledgeCard } from "@/components/DataSources";
 
 type Health = {
   ok: boolean;
@@ -58,6 +59,8 @@ export function Settings() {
       <IdentityCard />
       <WorkHistoryCard />
       <Scenario />
+      <KnowledgeCard />
+      <CollectorCard />
       <AgentCard />
       <SelfCheck />
 
@@ -87,23 +90,6 @@ export function Settings() {
                 <p className="text-xs text-muted-foreground">
                   读取时间：{data.generated_at.slice(0, 16).replace("T", " ")}
                 </p>
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader>
-                <div>
-                  <CardTitle className="text-base">常用命令</CardTitle>
-                </div>
-                <Terminal className="h-4 w-4 text-muted-foreground" aria-hidden />
-              </CardHeader>
-              <CardContent className="grid gap-3 text-xs sm:grid-cols-2">
-                <Command text="python -m app.cli overview" note="终端版总览" />
-                <Command text="python -m app.cli backup" note="备份数据库" />
-                <Command text="python -m app.cli ai proposals" note="待审建议（命令行确认）" />
-                <Command text="python tools/check_all.py" note="质量闸门 9 步（含密钥扫描）" />
-                <Command text="python -m app.web --port 8765" note="启动本界面" />
-                <Command text="cd web && npm run build" note="前端有改动时重新构建" />
               </CardContent>
             </Card>
           </>
@@ -254,18 +240,6 @@ function AgentCard() {
   const [notice, setNotice] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
   const [open, setOpen] = useState<string | null>(null);
 
-  async function copySnippet(item: AgentLinkAgent, text: string) {
-    setNotice(null);
-    try {
-      await navigator.clipboard.writeText(text);
-      setNotice({ tone: "ok", text: `${item.label} 片段已复制` });
-    } catch {
-      // 浏览器不给剪贴板权限时退化成「展开让人自己选」：内容已经显示在下面
-      setOpen(item.id);
-      setNotice({ tone: "err", text: "浏览器拒绝了剪贴板，片段已展开，请手动复制" });
-    }
-  }
-
   async function install(item: AgentLinkAgent) {
     setBusy(item.id);
     setNotice(null);
@@ -305,22 +279,16 @@ function AgentCard() {
               <Badge variant={data.running ? "success" : "muted"}>
                 后端{data.running ? "运行中" : "未启动"}
               </Badge>
-              {data.mode === "remote" ? (
-                <Badge variant="outline">服务器模式</Badge>
-              ) : (
-                <Badge variant={data.linked.length ? "success" : "muted"}>
-                  {data.linked.length ? `${data.linked.length} 个已连接` : "还没有 agent 连上"}
-                </Badge>
-              )}
+              <Badge variant={data.linked.length ? "success" : "muted"}>
+                {data.linked.length ? `${data.linked.length} 个已连接` : "还没有 agent 连上"}
+              </Badge>
             </div>
 
-            {data.mode === "remote" ? (
+            {data.server_mode ? (
               <p className="text-sm text-muted-foreground">
-                agent 跑在你自己的电脑上，配置也在那台机器。挑一个 agent 复制片段，
-                把 <code className="rounded bg-muted px-1 py-0.5">GROWTH_TOKEN</code> 换成服务器上的 API 令牌。
-                {data.backend ? `后端 ${data.backend}。` : ""}
-                {(data.token_count ?? 0) === 0
-                  ? " 服务器上还没有令牌：先跑一次 auth token create。" : ""}
+                连接 agent 要在你自己的电脑上操作：本机跑
+                <code className="mx-1 rounded bg-muted px-1 py-0.5">python -m app.cli agent install --agent dsh</code>
+                写入本机 agent 配置。
               </p>
             ) : null}
 
@@ -328,30 +296,24 @@ function AgentCard() {
               {data.agents.map((item) => (
                 <div key={item.id} className="flex items-center gap-2 py-2 first:pt-0 last:pb-0">
                   <span className="w-36 shrink-0 text-sm">{item.label}</span>
-                  {data.mode === "remote" ? null : (
-                    <Badge variant={item.linked ? "success" : item.exists ? "outline" : "muted"}>
-                      {item.linked ? "已连接" : item.exists ? "已安装" : "未检测到"}
-                    </Badge>
-                  )}
+                  <Badge variant={item.linked ? "success" : item.exists ? "outline" : "muted"}>
+                    {item.linked ? "已连接" : item.exists ? "已安装" : "未检测到"}
+                  </Badge>
                   <span className="flex-1" />
                   <Button
                     size="sm"
-                    variant={data.mode === "remote" ? "default" : "ghost"}
-                    onClick={() => (data.mode === "remote"
-                      ? copySnippet(item, data.snippets[item.id] ?? "")
-                      : setOpen(open === item.id ? null : item.id))}
+                    variant="ghost"
+                    onClick={() => setOpen(open === item.id ? null : item.id)}
                   >
-                    {data.mode === "remote" ? "复制片段" : "片段"}
+                    片段
                   </Button>
-                  {data.mode === "remote" ? null : (
-                    <Button
-                      size="sm"
-                      onClick={() => install(item)}
-                      disabled={!item.writable || busy !== null}
-                    >
-                      {busy === item.id ? "写入中…" : item.linked ? "重写" : "连接"}
-                    </Button>
-                  )}
+                  <Button
+                    size="sm"
+                    onClick={() => install(item)}
+                    disabled={!item.writable || busy !== null || Boolean(data.server_mode)}
+                  >
+                    {busy === item.id ? "写入中…" : item.linked ? "重写" : "连接"}
+                  </Button>
                 </div>
               ))}
             </div>
@@ -1184,11 +1146,3 @@ function Field({
   );
 }
 
-function Command({ text, note }: { text: string; note: string }) {
-  return (
-    <div>
-      <code className="block select-all rounded-md bg-muted px-3 py-2 text-2xs">{text}</code>
-      <div className="mt-1 text-2xs text-muted-foreground">{note}</div>
-    </div>
-  );
-}

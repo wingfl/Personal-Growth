@@ -1138,6 +1138,53 @@ def _auth(args):
     raise ValueError("未知动作：%s" % action)
 
 
+def _agent(args):
+    """把外部 agent 接到本机数据上：看装了哪些、生成片段、直接写入配置。
+
+    这是**本机功能**：agent 和它的配置文件都在你自己电脑上，所以只能在本机跑。
+    """
+    from . import agent_link as agent_link_module
+
+    action = args.action
+
+    if action == "status":
+        data = agent_link_module.status()
+        for item in data["agents"]:
+            state = "已连接" if item["linked"] else ("已安装" if item["exists"] else "未检测到")
+            print("  · %-18s %s" % (item["label"], state))
+            if item["exists"]:
+                print("      %s" % item["path"])
+        if data["linked"]:
+            print()
+            print("已连接：%s" % "、".join(data["linked"]))
+        else:
+            print()
+            print("还没有 agent 连上。连一个：python -m app.cli agent install --agent dsh")
+        return
+
+    if action == "snippet":
+        print(agent_link_module.snippet(args.agent or "dsh"))
+        return
+
+    if action == "install":
+        if not args.agent:
+            raise ValueError("请用 --agent 指定要连的 agent（claude / codex / cursor / dsh）")
+        result = agent_link_module.install(args.agent, dry_run=bool(args.dry_run))
+        if args.dry_run:
+            print("（演练，未改任何文件）将写入：%s" % result["path"])
+            print()
+            print(result["snippet"])
+            return
+        state = {"added": "已写入", "updated": "已更新", "already": "已经连好"}[result["state"]]
+        print("✓ %s：%s" % (state, result["path"]))
+        if result["backup"]:
+            print("  原文件备份：%s" % result["backup"])
+        print("  改完重启 agent 生效。")
+        return
+
+    raise ValueError("未知动作：%s" % action)
+
+
 def _ai_usage(args):
     """看用量账本：每次调用的 token、耗时、失败码，以及按功能的均值。"""
     import json as _json
@@ -2007,6 +2054,18 @@ def build_parser():
     t = tq.add_parser("revoke", help="吊销一个令牌")
     t.add_argument("--id", required=True, help="令牌 id（list 里能看到）")
     t.set_defaults(func=_auth)
+
+    p = sub.add_parser("agent", help="连接 agent：看装了哪些、生成片段、写入本机配置")
+    ag = p.add_subparsers(dest="action", required=True)
+    q = ag.add_parser("status", help="看本机装了哪些 agent、连没连")
+    q.set_defaults(func=_agent)
+    q = ag.add_parser("snippet", help="打印某个 agent 的配置片段")
+    q.add_argument("--agent", help="claude / codex / cursor / dsh（默认 dsh）")
+    q.set_defaults(func=_agent)
+    q = ag.add_parser("install", help="直接写进本机 agent 配置（先备份）")
+    q.add_argument("--agent", help="claude / codex / cursor / dsh")
+    q.add_argument("--dry-run", action="store_true", help="只看会写什么，不动文件")
+    q.set_defaults(func=_agent)
 
     p = sub.add_parser("ai", help="AI 提取与建议审核（第 4 步，需要模型网关）")
     ai = p.add_subparsers(dest="action", required=True)

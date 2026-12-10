@@ -33,7 +33,8 @@ SCHEMA_VERSION = 2
 
 # 只有这些键会写进 config.json；其余（含任何 *_key / *_secret）一律丢弃。
 CONFIG_FIELDS = ("schema", "provider", "base_url", "model", "timeout", "max_tokens",
-                 "role_template", "theme", "ui", "privacy", "analysis")
+                 "role_template", "theme", "ui", "privacy", "analysis", "knowledge",
+                 "collector")
 
 # 密钥在钥匙串/密文文件里的名字
 SECRET_LLM = "llm_api_key"
@@ -75,6 +76,12 @@ def defaults() -> dict:
         "ui": {"locale": "zh-CN"},
         "privacy": {"telemetry": False},
         "analysis": {"web": True, "search_backend": "so", "fixed_codes": []},
+        # 知识库：页面上配路径，不用改命令行。docs_dir 空表示用环境变量/默认值。
+        "knowledge": {"docs_dir": "", "label": "知识库", "only_reports": False},
+        # 岗位采集：页面上点一下就跑，参数留最后一次用的。
+        "collector": {"platform": "zhaopin", "city": "杭州",
+                      "roles": "AI产品经理,大模型产品经理,智能体产品经理",
+                      "pages": 1},
     }
 
 
@@ -93,7 +100,7 @@ def _coerce(key: str, value):
         except (TypeError, ValueError):
             return None
         return number if number > 0 else None
-    if key in ("ui", "privacy", "analysis"):
+    if key in ("ui", "privacy", "analysis", "knowledge", "collector"):
         return value if isinstance(value, dict) else None
     if isinstance(value, str):
         value = value.strip()

@@ -1599,29 +1599,29 @@ def _public_base(server=None, handler=None):
 def agent_link_status(params=None, server=None, handler=None):
     """连接 agent：本机装了哪些、连没连、片段长什么样。
 
-    `?agent=cursor` 时只回那一段片段（界面上「查看别的 agent 怎么写」用）。
-    部署在服务器上时不给「写入」按钮——agent 在用户电脑上，只能复制片段。
+    这是**本机功能**：agent 和它的配置文件都在用户自己电脑上，写配置只能在本机跑时做。
+    部署在服务器上时如实说明「要在本机跑」，不假装能远程写。
+    `?agent=cursor` 时只回那一段片段。
     """
     params = params or {}
     agent = (params.get("agent") or "").strip()
-    base = _public_base(server, handler)
     if agent:
-        conn = agent_link_module.remote_connection(base) if base else None
-        return {"agent": agent, "snippet": agent_link_module.snippet(agent, conn=conn)}
-    token_count = auth_module.describe().get("token_count") or 0
-    return agent_link_module.status(base_url=base or None, token_count=token_count)
+        return {"agent": agent, "snippet": agent_link_module.snippet(agent)}
+    data = agent_link_module.status()
+    data["server_mode"] = bool(_public_base(server, handler))
+    return data
 
 
 def agent_link_install(payload, server=None, handler=None):
     """把 growth 写进某个 agent 的配置：先备份，再写，再回读状态。
 
-    服务器模式下拒绝写入：那段配置属于用户本机，写在这里没有任何作用。
+    只在本机跑时可用。服务器上改不了用户电脑的配置，直接说清楚。
     """
     if not isinstance(payload, dict):
         raise ValueError("连接 agent 的请求必须是 JSON 对象")
     if _public_base(server, handler):
-        raise ValueError("这个实例跑在服务器上，agent 装在你自己的电脑里："
-                         "请复制片段贴到本机 agent 配置，不在这里写入")
+        raise ValueError("连接 agent 要在你自己的电脑上操作："
+                         "在本机跑 python -m app.cli agent install --agent <名字>")
     agent = _require_text(payload, "agent", "agent")
     dry_run = payload.get("dry_run", False)
     if not isinstance(dry_run, bool):
@@ -1629,6 +1629,193 @@ def agent_link_install(payload, server=None, handler=None):
     result = agent_link_module.install(agent, dry_run=dry_run)
     result["status"] = agent_link_module.status()
     return result
+
+
+def knowledge_payload():
+    """知识库配置 + 当前能不能读到。界面一进来就能看到真实状态。"""
+    from . import kb_source
+
+    settings = config_module.load().get("knowledge") or {}
+    if not isinstance(settings, dict):
+        settings = {}
+    docs_dir = (settings.get("docs_dir") or "").strip()
+    effective = kb_source.default_docs_dir()
+    state = kb_source.probe(effective)
+    return {
+        "docs_dir": docs_dir,
+        "effective_dir": effective,
+        "label": settings.get("label") or "知识库",
+        "only_reports": bool(settings.get("only_reports", False)),
+        "from_env": not docs_dir and bool(os.environ.get("GROWTH_KB_DIR")),
+        "state": state,
+    }
+
+
+def save_knowledge(payload):
+    """保存知识库路径。空字符串表示回到环境变量/容器约定的默认位置。"""
+    if not isinstance(payload, dict):
+        raise ValueError("知识库设置必须是 JSON 对象")
+    settings = config_module.load().get("knowledge") or {}
+    if not isinstance(settings, dict):
+        settings = {}
+    patch = dict(settings)
+    for key in ("docs_dir", "label"):
+        if key in payload:
+            value = payload.get(key)
+            if value is not None and not isinstance(value, str):
+                raise ValueError("%s 必须是字符串" % key)
+            patch[key] = (value or "").strip()
+    if "only_reports" in payload:
+        if not isinstance(payload["only_reports"], bool):
+            raise ValueError("only_reports 只能是 true / false")
+        patch["only_reports"] = payload["only_reports"]
+    config_module.save({"knowledge": patch})
+    return knowledge_payload()
+
+
+def knowledge_scan(payload):
+    """扫一遍知识库，返回清单（不写库）。"""
+    from . import kb_source
+
+    payload = payload or {}
+    docs_dir = (payload.get("docs_dir") or "").strip() or None
+    only_reports = payload.get("only_reports")
+    if only_reports is None:
+        settings = config_module.load().get("knowledge") or {}
+        only_reports = bool((settings or {}).get("only_reports", False))
+    if not isinstance(only_reports, bool):
+        raise ValueError("only_reports 只能是 true / false")
+    items = kb_source.scan(docs_dir, only_reports=only_reports)
+    return {"total": len(items), "only_reports": only_reports,
+            "items": [{"title": item["title"], "doc_type": item["doc_type"],
+                       "chars": len(item["text"]), "published": item["published"]}
+                      for item in items]}
+
+
+def knowledge_pull(store, payload):
+    """把知识库文档导入档案库。dry_run=true 时只预览。"""
+    from . import kb_source
+
+    if not isinstance(payload, dict):
+        raise ValueError("知识库导入必须是 JSON 对象")
+    docs_dir = (payload.get("docs_dir") or "").strip() or None
+    only_reports = payload.get("only_reports")
+    if only_reports is None:
+        settings = config_module.load().get("knowledge") or {}
+        only_reports = bool((settings or {}).get("only_reports", False))
+    if not isinstance(only_reports, bool):
+        raise ValueError("only_reports 只能是 true / false")
+    dry_run = payload.get("dry_run", False)
+    if not isinstance(dry_run, bool):
+        raise ValueError("dry_run 只能是 true / false")
+    handling = (payload.get("handling") or "new_version").strip()
+    if handling not in ("new_version", "skip", "overwrite"):
+        raise ValueError("handling 只能是 new_version / skip / overwrite")
+    result = kb_source.import_all(store, docs_dir, only_reports=only_reports,
+                                  duplicate_handling=handling, dry_run=dry_run)
+    if not dry_run:
+        store.commit()
+    return result
+
+
+def collector_payload():
+    """采集器状态 + 上次任务的进度 + 保存的参数。页面一进来就有东西显示。"""
+    from . import collector as collector_module
+
+    settings = config_module.load().get("collector") or {}
+    if not isinstance(settings, dict):
+        settings = {}
+    return {
+        "state": collector_module.available(),
+        "settings": {
+            "platform": settings.get("platform") or "zhaopin",
+            "city": settings.get("city") or "杭州",
+            "roles": settings.get("roles") or "",
+            "pages": int(settings.get("pages") or 1),
+        },
+        "job": collector_module.latest(),
+        "schedule": collector_module.schedule_state(),
+    }
+
+
+def save_collector(payload):
+    """记住上次用的采集参数，下次打开页面直接能点。"""
+    if not isinstance(payload, dict):
+        raise ValueError("采集设置必须是 JSON 对象")
+    settings = config_module.load().get("collector") or {}
+    if not isinstance(settings, dict):
+        settings = {}
+    patch = dict(settings)
+    if "platform" in payload:
+        value = (payload.get("platform") or "").strip()
+        from . import collector as collector_module
+        if value and value not in collector_module.PLATFORMS:
+            raise ValueError("不认识的平台：%s" % value)
+        patch["platform"] = value or "zhaopin"
+    if "city" in payload:
+        patch["city"] = (payload.get("city") or "").strip() or "杭州"
+    if "roles" in payload:
+        patch["roles"] = (payload.get("roles") or "").strip()
+    if "pages" in payload:
+        try:
+            pages = int(payload.get("pages"))
+        except (TypeError, ValueError):
+            raise ValueError("pages 必须是整数")
+        if pages < 1 or pages > 10:
+            raise ValueError("pages 只能是 1–10")
+        patch["pages"] = pages
+    config_module.save({"collector": patch})
+    return collector_payload()
+
+
+def collector_start(payload):
+    """起一次采集（后台跑）。立刻返回 job_id，进度用 GET /api/collector/job 查。"""
+    from . import collector as collector_module
+
+    if not isinstance(payload, dict):
+        raise ValueError("采集请求必须是 JSON 对象")
+    platform = (payload.get("platform") or "zhaopin").strip()
+    city = (payload.get("city") or "杭州").strip()
+    raw_roles = payload.get("roles") or ""
+    if isinstance(raw_roles, str):
+        roles = [item.strip() for item in raw_roles.split(",") if item.strip()]
+    elif isinstance(raw_roles, list):
+        roles = [str(item).strip() for item in raw_roles if str(item).strip()]
+    else:
+        raise ValueError("roles 必须是逗号分隔的字符串或列表")
+    try:
+        pages = int(payload.get("pages") or 1)
+    except (TypeError, ValueError):
+        raise ValueError("pages 必须是整数")
+    job = collector_module.start(platform=platform, city=city, roles=roles, pages=pages)
+    # 顺手记住这次用的参数，下次打开页面就是它
+    try:
+        save_collector({"platform": platform, "city": city,
+                        "roles": ",".join(roles), "pages": pages})
+    except ValueError:
+        pass
+    return job
+
+
+def save_collector_schedule(payload):
+    """保存定时采集：每周几、几点自动跑一次。"""
+    from . import collector as collector_module
+
+    return collector_module.save_schedule(payload)
+
+
+def collector_job(params):
+    """查一次采集的进度；没有 job_id 就返回最近那个。"""
+    from . import collector as collector_module
+
+    job_id = ((params or {}).get("id") or "").strip()
+    if job_id:
+        item = collector_module.job(job_id)
+        if item is None:
+            raise ValueError("没有这个采集任务：%s" % job_id)
+        return item
+    item = collector_module.latest()
+    return item or {}
 
 
 def diagnose(db_path=None):
@@ -1902,6 +2089,18 @@ class Handler(BaseHTTPRequestHandler):
             return self._write(lambda: api.save_target_role(self._body()))
         if path == "/api/llm":
             return self._write(lambda: save_llm(self._body()))
+        if path == "/api/knowledge":
+            return self._write(lambda: save_knowledge(self._body()))
+        if path == "/api/knowledge/scan":
+            return self._write(lambda: knowledge_scan(self._body()))
+        if path == "/api/knowledge/pull":
+            return self._write(lambda: knowledge_pull(api.store, self._body()))
+        if path == "/api/collector":
+            return self._write(lambda: save_collector(self._body()))
+        if path == "/api/collector/run":
+            return self._write(lambda: collector_start(self._body()))
+        if path == "/api/collector/schedule":
+            return self._write(lambda: save_collector_schedule(self._body()))
         if path == "/api/report/run":
             def run_report():
                 body = self._body()
@@ -2045,6 +2244,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(diagnose(api.db_path))
             if path == "/api/agent-link":
                 return self._json(agent_link_status(params, server=self.server, handler=self))
+            if path == "/api/knowledge":
+                return self._json(knowledge_payload())
+            if path == "/api/collector":
+                return self._json(collector_payload())
+            if path == "/api/collector/job":
+                return self._json(collector_job(params))
             if path == "/api/summary":
                 return self._json(api.summary())
             if path == "/api/items":
@@ -2144,6 +2349,13 @@ def serve(db_path, host="127.0.0.1", port=8765, dist=DEFAULT_DIST,
     if not auth_module.enabled() and host not in ("127.0.0.1", "localhost", "::1"):
         print("警告：监听在 %s 但还没设访问口令，任何人都能打开。"
               "先执行 python -m app.cli auth password" % host, file=sys.stderr)
+    # 定时采集：设置里开了才真的跑，没开时线程只是每小时看一眼
+    try:
+        from . import collector as collector_module
+
+        collector_module.start_scheduler(log=lambda message: print(message, file=sys.stderr))
+    except Exception as exc:  # noqa: BLE001 - 调度起不来不该影响服务
+        print("定时采集没起来：%s" % exc, file=sys.stderr)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

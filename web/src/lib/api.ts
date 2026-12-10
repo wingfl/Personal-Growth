@@ -419,8 +419,6 @@ export type AgentLinkAgent = {
 export type AgentLinkStatus = {
   ok: boolean;
   error?: string;
-  mode: "local" | "remote";
-  remote?: boolean;
   agents: AgentLinkAgent[];
   installed: string[];
   linked: string[];
@@ -431,8 +429,8 @@ export type AgentLinkStatus = {
   primary: string;
   snippet: string;
   snippets: Record<string, string>;
-  token_count?: number;
-  note?: string;
+  /** 服务跑在服务器上时为 true：连接 agent 得在本机操作，界面只给提示 */
+  server_mode?: boolean;
 };
 
 export type AgentLinkResult = {
@@ -442,6 +440,108 @@ export type AgentLinkResult = {
   backup: string;
   snippet: string;
   status?: AgentLinkStatus;
+};
+
+export type KnowledgeState = {
+  path: string;
+  exists: boolean;
+  readable: boolean;
+  total: number;
+  reports: number;
+  others: number;
+  error: string;
+  sample?: { title: string; doc_type: string | null; chars: number }[];
+};
+
+export type KnowledgePayload = {
+  docs_dir: string;
+  effective_dir: string;
+  label: string;
+  only_reports: boolean;
+  from_env: boolean;
+  state: KnowledgeState;
+};
+
+export type KnowledgeScanItem = {
+  title: string;
+  doc_type: string | null;
+  chars: number;
+  published: string;
+};
+
+export type KnowledgeScan = {
+  total: number;
+  only_reports: boolean;
+  items: KnowledgeScanItem[];
+};
+
+export type KnowledgePull = {
+  total: number;
+  imported: number;
+  duplicated: number;
+  failed: number;
+  items: {
+    title: string;
+    doc_type: string | null;
+    period_start: string | null;
+    period_end: string | null;
+    status: string;
+    error?: string;
+  }[];
+};
+
+export type CollectorPlatform = {
+  id: string;
+  label: string;
+  usable: boolean;
+  needs_browser: boolean;
+  note: string;
+};
+
+export type CollectorState = {
+  ok: boolean;
+  node: string;
+  node_ok: boolean;
+  node_version: string;
+  collector_dir: string;
+  entry: string;
+  entry_exists: boolean;
+  platforms: CollectorPlatform[];
+};
+
+export type CollectorJob = {
+  id: string;
+  status: "running" | "done" | "failed";
+  platform: string;
+  platform_label: string;
+  city: string;
+  roles: string[];
+  pages: number;
+  started_at: string;
+  finished_at: string | null;
+  lines: string[];
+  result: {
+    fetched: number;
+    elapsed: number;
+    file: string;
+    ingest?: { created: number; updated: number; skipped: number };
+  } | null;
+  error: string;
+};
+
+export type CollectorSchedule = {
+  enabled: boolean;
+  weekday: number;
+  hour: number;
+  last_run: string;
+  weekday_label: string;
+};
+
+export type CollectorPayload = {
+  state: CollectorState;
+  settings: { platform: string; city: string; roles: string; pages: number };
+  job: CollectorJob | null;
+  schedule: CollectorSchedule;
 };
 
 export type LlmTestResult = {
