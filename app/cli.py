@@ -1426,7 +1426,7 @@ def _kb(args):
     docs_dir = getattr(args, "dir", None)
 
     if action == "scan":
-        only_reports = not getattr(args, "all_docs", False)
+        only_reports = getattr(args, "reports_only", False)
         items = kb_source.scan(docs_dir, only_reports=only_reports)
         if not items:
             print("知识库里没有匹配的文档（%s）" % (docs_dir or kb_source.default_docs_dir()))
@@ -1443,7 +1443,7 @@ def _kb(args):
         try:
             result = kb_source.import_all(
                 store, docs_dir,
-                only_reports=not getattr(args, "all_docs", False),
+                only_reports=getattr(args, "reports_only", False),
                 duplicate_handling=args.handling,
                 year_hint=getattr(args, "year", None),
                 dry_run=args.dry_run)
@@ -2076,12 +2076,13 @@ def build_parser():
     kq = p.add_subparsers(dest="action", required=True)
     q = kq.add_parser("scan", help="列出知识库里的周报月报（不写库）")
     q.add_argument("--dir", help="知识库文档目录（默认 /kb 或 GROWTH_KB_DIR）")
-    q.add_argument("--all", action="store_true", dest="all_docs",
-                   help="不只周报月报，列出全部文档")
+    q.add_argument("--reports-only", action="store_true", dest="reports_only",
+                   help="只看周报月报（默认列出全部）")
     q.set_defaults(func=_kb)
     q = kq.add_parser("pull", help="把知识库里的周报月报全部导入档案库")
     q.add_argument("--dir", help="知识库文档目录")
-    q.add_argument("--all", action="store_true", dest="all_docs", help="导入全部文档，不只周报月报")
+    q.add_argument("--reports-only", action="store_true", dest="reports_only",
+                   help="只导入周报月报（默认全部）")
     q.add_argument("--year", type=int, help="标题没写年份时用它补全期间")
     q.add_argument("--handling", default="new_version",
                    choices=["skip", "new_version", "import_anyway"],

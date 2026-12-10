@@ -93,7 +93,7 @@ def classify(title: str) -> str | None:
     return None
 
 
-def scan(docs_dir=None, only_reports=True) -> list:
+def scan(docs_dir=None, only_reports=False) -> list:
     """列出知识库里的文档（默认只要周报月报）。
 
     返回 `[{title, doc_type, text, url, published, path}]`，按标题排序。
@@ -173,7 +173,7 @@ def _resolve_period(title: str, published: str, year_hint=None):
     return monday.isoformat(), sunday.isoformat()
 
 
-def import_all(store, docs_dir=None, only_reports=True, duplicate_handling="new_version",
+def import_all(store, docs_dir=None, only_reports=False, duplicate_handling="new_version",
                year_hint=None, dry_run=False) -> dict:
     """把知识库里的文档全部导入档案库，返回逐条结果与汇总。"""
     docs = scan(docs_dir, only_reports=only_reports)
