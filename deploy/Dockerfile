@@ -38,8 +38,10 @@ USER 10001
 EXPOSE 8765
 VOLUME ["/data"]
 
+# 设了口令后 /api/health 要鉴权（401 是预期行为），所以探活看的是「服务在应答」而不是 200。
+# 用 /api/auth/status：它不需要登录，能同时证明进程活着、鉴权文件读得出来。
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
-    CMD python -c "import urllib.request,os;urllib.request.urlopen('http://127.0.0.1:8765/api/health',timeout=4)" || exit 1
+    CMD python -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8765/api/auth/status',timeout=4)" || exit 1
 
 # 空卷首次启动由 entrypoint 建库；口令用 `docker compose exec web python -m app.cli auth password` 设置
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
