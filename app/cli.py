@@ -1418,6 +1418,55 @@ def _feishu_nodes(sync, args):
                      limit=args.limit)
 
 
+def _kb(args):
+    """MCP 知识库（AnythingLLM）是工作产出的主数据源：周报月报都从这里进。"""
+    from . import kb_source
+
+    action = args.action
+    docs_dir = getattr(args, "dir", None)
+
+    if action == "scan":
+        only_reports = not getattr(args, "all_docs", False)
+        items = kb_source.scan(docs_dir, only_reports=only_reports)
+        if not items:
+            print("知识库里没有匹配的文档（%s）" % (docs_dir or kb_source.default_docs_dir()))
+            return
+        print("找到 %d 份：" % len(items))
+        for item in items:
+            kind = {"weekly_report": "周报", "monthly_report": "月报"}.get(item["doc_type"], "其它")
+            print("  %s｜%-4s｜%5d 字｜%s"
+                  % (kind, item["doc_type"] or "-", len(item["text"]), item["title"]))
+        return
+
+    if action == "pull":
+        store = Store(args.db)
+        try:
+            result = kb_source.import_all(
+                store, docs_dir,
+                only_reports=not getattr(args, "all_docs", False),
+                duplicate_handling=args.handling,
+                year_hint=getattr(args, "year", None),
+                dry_run=args.dry_run)
+        finally:
+            store.close()
+        if args.dry_run:
+            print("== 预览（未写库）==")
+            for item in result["items"]:
+                print("  %-14s｜%s｜%s ~ %s"
+                      % (item["doc_type"] or "-", item["title"][:30],
+                         item["period_start"] or "-", item["period_end"] or "-"))
+            print("共 %d 份" % result["total"])
+            return
+        print("✓ 知识库导入完成：共 %d 份，新增 %d，重复 %d，失败 %d"
+              % (result["total"], result["imported"], result["duplicated"], result["failed"]))
+        for item in result["items"]:
+            if item.get("status") == "failed":
+                print("  ✗ %s：%s" % (item["title"], item.get("error")))
+        return
+
+    raise ValueError("未知动作：%s" % action)
+
+
 def _feishu_check(args):
     store = Store(args.db)
     try:
@@ -2022,6 +2071,23 @@ def build_parser():
     q.add_argument("proposal", help="建议 ID")
     q.add_argument("--note", help="拒绝原因")
     q.set_defaults(func=_ai_reject)
+
+    p = sub.add_parser("kb", help="MCP 知识库同步（AnythingLLM 里的周报月报，主要数据源）")
+    kq = p.add_subparsers(dest="action", required=True)
+    q = kq.add_parser("scan", help="列出知识库里的周报月报（不写库）")
+    q.add_argument("--dir", help="知识库文档目录（默认 /kb 或 GROWTH_KB_DIR）")
+    q.add_argument("--all", action="store_true", dest="all_docs",
+                   help="不只周报月报，列出全部文档")
+    q.set_defaults(func=_kb)
+    q = kq.add_parser("pull", help="把知识库里的周报月报全部导入档案库")
+    q.add_argument("--dir", help="知识库文档目录")
+    q.add_argument("--all", action="store_true", dest="all_docs", help="导入全部文档，不只周报月报")
+    q.add_argument("--year", type=int, help="标题没写年份时用它补全期间")
+    q.add_argument("--handling", default="new_version",
+                   choices=["skip", "new_version", "import_anyway"],
+                   help="内容重复时的处理方式（默认 new_version）")
+    q.add_argument("--dry-run", action="store_true", dest="dry_run", help="只预览，不写库")
+    q.set_defaults(func=_kb)
 
     p = sub.add_parser("feishu", help="飞书资料同步（知识库 / 云盘里的周报月报）")
     fs = p.add_subparsers(dest="action", required=True)

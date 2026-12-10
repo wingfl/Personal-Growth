@@ -242,11 +242,6 @@ def dsh_credentials(home=None):
     return config_module._dsh_credentials(home)
 
 
-def dsh_profile_config(profile=None, home=None):
-    """从 DSH 的 profile 配置里取网关地址、凭据变量名与模型清单。"""
-    return config_module._dsh_profile(profile, home)
-
-
 def resolve_config(model=None, base_url=None, api_key=None, provider=None, timeout=None,
                    max_tokens=None, profile=None, path=None):
     """按「运行时 > config.json > 环境变量 > 默认」解析出可用配置。

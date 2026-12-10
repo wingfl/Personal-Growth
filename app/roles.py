@@ -81,42 +81,6 @@ def playbook(role):
     return role, PLAYBOOKS[DEFAULT_ROLE]
 
 
-def stage_capabilities(text, role=None):
-    """一句话里出现了哪些里程碑，按岗位链路补出隐含阶段与能力。
-
-    返回 [(阶段, 能力 code, 能力名)]；没有里程碑词时返回空列表。
-    """
-    text = text or ""
-    if not any(word in text for word in MILESTONES):
-        return []
-    _, stages = playbook(role)
-    out, seen = [], set()
-    for stage, triggers, caps in stages:
-        if not any(word in text for word in triggers):
-            continue
-        for code, name in caps:
-            if code in seen:
-                continue
-            seen.add(code)
-            out.append((stage, code, name))
-    return out
-
-
-# 同一阶段里，按文本线索挑更贴近的能力（否则「复盘」会被算成「质量与验收」）
-CAPABILITY_HINTS = {
-    "CG2": ("复盘", "回顾", "总结", "沉淀"),
-    "DQ2": ("验收", "上线", "发布", "质量", "回归"),
-    "DQ3": ("风险", "阻塞", "问题", "异常", "兜底"),
-    "CO1": ("协作", "对齐", "拉通", "跨团队", "联动"),
-    "CO2": ("沟通", "汇报", "宣讲", "表达"),
-    "PU1": ("调研", "用户", "访谈", "竞品"),
-    "PU3": ("数据", "指标", "口径", "分析"),
-    "CG1": ("领域", "行业", "知识", "规范"),
-    "DQ1": ("推进", "排期", "交付", "上线", "落地"),
-    "PU2": ("需求", "PRD", "方案", "原型", "设计", "流程"),
-}
-
-
 def pick_capability(text, caps):
     """在一个阶段的能力里挑最贴合文本线索的一项。"""
     for code, name in caps:
@@ -149,10 +113,6 @@ def role_of(store):
     if row and row.get("current_title"):
         return row["current_title"]
     return None
-
-
-def looks_like_milestone(text):
-    return any(word in (text or "") for word in MILESTONES)
 
 
 def clean(text):

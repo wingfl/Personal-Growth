@@ -143,7 +143,7 @@ CREATE TABLE entity_relation (
 
 CREATE TABLE import_batch (
   id TEXT NOT NULL PRIMARY KEY,
-  source_channel TEXT NOT NULL CHECK (source_channel IN ('file_upload', 'manual_input', 'paste', 'agent_api', 'email', 'third_party_import', 'feishu')),
+  source_channel TEXT NOT NULL CHECK (source_channel IN ('file_upload', 'manual_input', 'paste', 'agent_api', 'email', 'third_party_import', 'feishu', 'mcp_kb')),
   file_count INTEGER DEFAULT 0 CHECK (file_count >= 0),
   success_count INTEGER DEFAULT 0 CHECK (success_count >= 0),
   failed_count INTEGER DEFAULT 0 CHECK (failed_count >= 0),
@@ -425,7 +425,7 @@ CREATE TABLE source_document (
   id TEXT NOT NULL PRIMARY KEY,
   title TEXT NOT NULL,
   doc_type TEXT NOT NULL CHECK (doc_type IN ('weekly_report', 'monthly_report', 'work_summary', 'project_doc', 'requirement_doc', 'product_plan', 'system_record', 'work_log', 'achievement_note', 'personal_note', 'other')),
-  source_channel TEXT NOT NULL CHECK (source_channel IN ('file_upload', 'manual_input', 'paste', 'agent_api', 'email', 'third_party_import', 'feishu')),
+  source_channel TEXT NOT NULL CHECK (source_channel IN ('file_upload', 'manual_input', 'paste', 'agent_api', 'email', 'third_party_import', 'feishu', 'mcp_kb')),
   period_start TEXT,
   period_end TEXT,
   raw_text TEXT NOT NULL,

@@ -86,6 +86,10 @@ def detect_language(text):
     return "zh-CN" if cjk >= latin * 0.2 else "en"
 
 
+# 中文序号分节：一、 / 二、 / （三） / １、
+_CN_SECTION_RE = re.compile(r"^[（(]?[一二三四五六七八九十]+[）)、.]\s*\S")
+
+
 def _parse_markdown(text, sink):
     lines = text.splitlines()
     heading_stack, para = {}, []
@@ -121,6 +125,19 @@ def _parse_markdown(text, sink):
         if m:
             flush()
             level, title = len(m.group(1)), m.group(2).strip()
+            heading_stack = {k: v for k, v in heading_stack.items() if k < level}
+            heading_stack[level] = title
+            sink.add("heading", title, heading_path(), level)
+            i += 1
+            continue
+
+        # 周报月报正文常用中文序号分节（「一、本周承诺回顾」「二、本周关键结果」），
+        # 不是 Markdown 标题。不认它们的话整篇只能切出开头一两块，后续内容全糊在一起。
+        cn = _CN_SECTION_RE.match(stripped)
+        if cn:
+            flush()
+            level = 2 if not heading_stack else 3
+            title = stripped.rstrip("：:").strip()
             heading_stack = {k: v for k, v in heading_stack.items() if k < level}
             heading_stack[level] = title
             sink.add("heading", title, heading_path(), level)
