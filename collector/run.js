@@ -112,7 +112,32 @@ async function main() {
   }
   const stamp = new Date().toISOString().slice(0, 10);
   const outFile = path.join(outDir, `${platform}-${city}-${stamp}.jsonl`);
-  fs.writeFileSync(outFile, items.map((x) => JSON.stringify(x)).join("\n") + (items.length ? "\n" : ""), "utf8");
+  // 同一天多次采集（不同关键词分批跑）要合并，不能覆盖：按 platform:external_id 去重后写回
+  const merged = new Map();
+  if (fs.existsSync(outFile)) {
+    for (const line of fs.readFileSync(outFile, "utf8").split("\n")) {
+      if (!line.trim()) continue;
+      try {
+        const old = JSON.parse(line);
+        merged.set(`${old.platform}:${old.external_id}`, old);
+      } catch (_) {}
+    }
+  }
+  const before = merged.size;
+  for (const item of items) {
+    const key = `${item.platform}:${item.external_id}`;
+    const prev = merged.get(key);
+    if (prev) {
+      const kw = new Set([].concat(prev.matched_keywords || [], item.matched_keywords || []));
+      prev.matched_keywords = Array.from(kw);
+      merged.set(key, { ...item, matched_keywords: prev.matched_keywords });
+    } else {
+      merged.set(key, item);
+    }
+  }
+  const all = Array.from(merged.values()).sort((a, b) => String(b.published_at || "").localeCompare(String(a.published_at || "")));
+  fs.writeFileSync(outFile, all.map((x) => JSON.stringify(x)).join("\n") + (all.length ? "\n" : ""), "utf8");
+  if (before) log(`合并同日已有 ${before} 条 → ${all.length} 条`);
   meta.finished_at = new Date().toISOString();
   meta.total_unique = items.length;
   meta.newest_published_at = items[0] && items[0].published_at || null;

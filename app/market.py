@@ -224,6 +224,8 @@ _OFF_TITLE_EXTRA = ("电商", "跨境", "美妆")
 _TAG_OFF = ("售前", "销售", "大客户", "招商", "加盟", "讲师", "教师", "老师", "招生", "中介", "家政")
 _TITLE_ON = ("软件", "系统", "平台", "saas", "b端", "后台", "中台", "内部",
              "小程序", "数字化", "信息化", "erp", "crm")
+# 标题里出现这些词说明岗位方向就是 AI 产品（目标岗位），行业是否在软件名单里不再是硬门槛。
+_AI_TITLE = ("ai", "大模型", "智能体", "agent", "llm", "aigc", "人工智能")
 _ON_DOMAIN = (
     "软件", "it服务", "互联网", "计算机", "人工智能", "云计算", "物联网",
     "saas", "游戏", "数据服务", "信息服务", "产业互联网", "广告", "营销",
@@ -249,9 +251,10 @@ def relevant(row):
         return False
     if any(word in title for word in _OFF_DOMAIN + _OFF_TITLE_EXTRA):
         return False
-    tags = " ".join(str(tag) for tag in _as_list(row.get("tags"))).lower()
-    # 标签里常见「人力资源」「财务」等系统模块词，不能当成岗位方向排除
-    if any(word in tags for word in _TAG_OFF):
+    tags = [str(tag).strip().lower() for tag in _as_list(row.get("tags"))]
+    # 标签里常见「人力资源」「财务」等系统模块词，不能当成岗位方向排除；
+    # 只按整词排除「销售/售前」这类明确非产品岗的标签（「销售策略」「销售数据」是产品经理的职责，不算）。
+    if any(tag in _TAG_OFF for tag in tags):
         return False
     # 标题自带软件/系统/平台类信号时，不要求行业一定在互联网软件名单里
     if any(word.lower() in title.lower() for word in _TITLE_ON):
@@ -261,6 +264,10 @@ def relevant(row):
     if any(word in industry for word in _IND_OFF):
         return False
     if any(word in industry for word in _ON_DOMAIN):
+        return True
+    # 目标岗位就是 AI 产品经理：标题写明 AI 方向的岗位，行业不在软件名单里也算对口
+    # （AI 岗分布在人力资源、仪器仪表、医疗等行业公司，但做的仍是 AI 产品）
+    if any(word in title.lower() for word in _AI_TITLE):
         return True
     jd = (row.get("jd_text") or "")[:500].lower()
     if any(word in jd for word in _JD_OFF):
